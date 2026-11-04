@@ -59,6 +59,8 @@ impl fmt::Display for Caveat {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Rating {
     pub metrics: BTreeMap<Metric, &'static str>,
+    /// The CVSS 4.0 base score of the vector (exact half-up rounding).
+    pub score: crate::cvss4::Score4,
     pub decided_by: BTreeMap<Metric, String>,
     pub caveats: Vec<Caveat>,
     pub claim_type: ClaimType,
@@ -208,5 +210,8 @@ pub fn severity(ev: &EvidenceSet, ctx: &GateContext) -> Rating {
 
     caveats.sort();
     caveats.dedup();
-    Rating { metrics, decided_by: why, caveats, claim_type }
+    let parts: Vec<String> = metrics.iter().map(|(m, v)| format!("{m:?}:{v}")).collect();
+    let score = crate::cvss4::score(&format!("CVSS:4.0/{}", parts.join("/")))
+        .expect("severity() only produces valid CVSS 4.0 base vectors");
+    Rating { metrics, score, decided_by: why, caveats, claim_type }
 }

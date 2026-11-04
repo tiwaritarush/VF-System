@@ -162,7 +162,7 @@ The output is a **CVSS 4.0 base vector** plus, for each metric, the value and th
 6. active user interaction required
 7. attack requirements present (measured success rate, timing)
 
-The numeric CVSS 4.0 score and the program-scale rating (VRT) are computed from the vector in Phase 2 with a vetted CVSS 4.0 implementation, cross-checked against FIRST's published examples. The vector itself is fixed here and is what the gates guarantee.
+The numeric CVSS 4.0 score comes from the vector via the RustSec `cvss` crate, rounded half up on the exact value, and is stored as integer tenths (no floats in the ledger). It's cross-checked in tests against an independent port of FIRST's reference calculator on all 104,976 base vectors: they agree exactly. FIRST's JavaScript calculator rounds the binary float, so on 522 vectors whose exact score is a tie (x.x5) it shows 0.1 less; vf reports the exact rounding. Qualitative rating: None 0.0, Low 0.1–3.9, Medium 4.0–6.9, High 7.0–8.9, Critical 9.0–10.0.
 
 ## 5. Outcomes
 

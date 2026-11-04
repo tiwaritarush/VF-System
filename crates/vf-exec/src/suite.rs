@@ -101,7 +101,7 @@ pub fn summarize(report: &RunReport) -> Summary {
                     .map(|c| name(serde_json::to_value(c).expect("serializes")["kind"].clone()))
                     .collect(),
                 metrics: r.metrics.iter().map(|(m, v)| (format!("{m:?}"), v.to_string())).collect(),
-                detail: r.vector(),
+                detail: format!("{} {} {}", r.score, r.score.rating(), r.vector()),
             }
         }
         Outcome::Lead { gate, reason, blocked_by } => simple("lead", format!("{gate:?}: {reason} {blocked_by:?}")),
@@ -238,7 +238,7 @@ pub fn render(results: &[CaseResult]) -> String {
         let s = &r.summary;
         let caveats: Vec<&str> = s.caveats.iter().map(String::as_str).collect();
         t.push_str(&format!(
-            "{:<3} {:<16} {:<20} {:<62} {}\n",
+            "{:<3} {:<16} {:<20} {:<75} {}\n",
             r.scenario,
             s.outcome,
             s.claim_type.as_deref().unwrap_or("-"),

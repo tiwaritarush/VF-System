@@ -5,6 +5,11 @@
 //! - [`severity::severity`] is a pure function of the EvidenceSet and the signed scope's role order.
 //! - [`limits`] implements the one rule for sub-tests that didn't run (ADR 0002).
 
+pub mod cvss4;
+#[cfg(test)]
+mod cvss4_reference;
+#[cfg(test)]
+mod cvss4_reference_lookup;
 pub mod gates;
 pub mod limits;
 pub mod severity;

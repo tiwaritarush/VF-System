@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 vf-core.workspace = true
 serde.workspace = true
+cvss = { version = "3.0", default-features = false, features = ["std", "v4"] }
 
 [dev-dependencies]
 serde_json.workspace = true
