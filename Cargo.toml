@@ -17,6 +17,7 @@ vf-ledger = { path = "crates/vf-ledger" }
 vf-http = { path = "crates/vf-http" }
 vf-oracle = { path = "crates/vf-oracle" }
 vf-exec = { path = "crates/vf-exec" }
+vf-brain = { path = "crates/vf-brain" }
 twinlab = { path = "lab/twinlab" }
 
 serde = { version = "1.0", features = ["derive"] }

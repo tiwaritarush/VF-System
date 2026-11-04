@@ -20,11 +20,13 @@ The verifier runs end to end: a DSL test goes through the kernel and the HTTP cl
 
 | Twin | Result |
 |---|---|
-| Vulnerable | 9 findings, each with the expected claim type, caveats and metrics: AC:H for the unlisted event ID, delegated authority with PR:H, inferred impact for the readable secret, control bypass for ignored scopes |
+| Vulnerable | 10 findings, each with the expected claim type, caveats and metrics: AC:H for the unlisted event ID, delegated authority with PR:H, inferred impact for the readable secret, control bypass for ignored scopes, and the same bug as a validation issue on a plan without the feature |
 | Fixed | **0 findings**, including H1, which answers 200 with an error body |
 | Traps | Account transparency and public-by-design are design questions; the magic-link race is void by preflight, with zero requests sent |
 
-Still to build for Phase 1: the Traffic Bus (`vf-bus`: proxy, HAR import), the durable job queue, the episode log, and the OS keychain vault. The rest of the exit check, "known lab BOLAs verified" on crAPI, VAmPI and Juice Shop, needs DSL tests for those apps.
+Every run also writes an **episode** (`vf.episode/1`: context features, options, choice, propensity, outcome tied to its ledger entry, cost): what the Brain will learn from.
+
+Still to build for Phase 1: the Traffic Bus (`vf-bus`: proxy, HAR import), the durable job queue, and the OS keychain vault. The rest of the exit check, "known lab BOLAs verified" on crAPI, VAmPI and Juice Shop, needs DSL tests for those apps.
 
 ## Layout
 

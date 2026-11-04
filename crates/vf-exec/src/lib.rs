@@ -16,6 +16,7 @@ use chrono::Utc;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use url::Url;
+use vf_brain::{Cost, Episode, EpisodeLog, EpisodeOutcome};
 use vf_core::dsl::{Expect, FiredCondition, Step, StepRole, TestFile};
 use vf_core::evidence::{
     Asset, Attacker, AttackerKind, Candidate, Capability, Cia, Cleanup, CredentialUse, Effect, EvidenceSet, Impact,
@@ -179,17 +180,81 @@ pub struct Executor<'a> {
     client: &'a mut Client,
     ledger: &'a mut Ledger,
     scope: ScopeFile,
+    episodes: Option<&'a mut EpisodeLog>,
+    /// Who chose the next test and among what; consumed by the next `run`.
+    choice: Option<(String, Vec<String>)>,
+    requests: u32,
+    writes: u32,
+    /// Ledger hash of the entry where the last run was decided.
+    decision_ref: Option<String>,
 }
 
 impl<'a> Executor<'a> {
     /// The kernel must already be armed for this scope.
     pub fn new(kernel: &'a mut Kernel, client: &'a mut Client, ledger: &'a mut Ledger) -> Self {
         let scope = kernel.scope().clone();
-        Self { kernel, client, ledger, scope }
+        Self { kernel, client, ledger, scope, episodes: None, choice: None, requests: 0, writes: 0, decision_ref: None }
+    }
+
+    /// Record one episode per run in `log` (PLAN §4.5).
+    pub fn with_episodes(mut self, log: &'a mut EpisodeLog) -> Self {
+        self.episodes = Some(log);
+        self
+    }
+
+    /// Say who chose the next test and which options it chose among (default: the operator, one option).
+    pub fn set_choice(&mut self, policy: &str, options: Vec<String>) {
+        self.choice = Some((policy.to_string(), options));
     }
 
     /// Run `test` (with its library sub-tests) and return what the gates decided.
     pub async fn run(
+        &mut self,
+        test: &TestFile,
+        subtests: &[TestFile],
+        cfg: &mut RunConfig<'_>,
+    ) -> Result<RunReport, ExecError> {
+        let started = std::time::Instant::now();
+        self.requests = 0;
+        self.writes = 0;
+        self.decision_ref = None;
+        let (policy, options) = self.choice.take().unwrap_or_else(|| ("operator".into(), vec![test.test.id.clone()]));
+        let report = self.run_inner(test, subtests, cfg).await?;
+        if self.episodes.is_some() {
+            let s = suite::summarize(&report);
+            let episode = Episode {
+                format: String::new(),
+                seq: 0,
+                ts: String::new(),
+                scope_id: self.scope.scope.id.clone(),
+                decision: "run_test".into(),
+                policy,
+                context: context_features(&self.scope, test),
+                options,
+                chosen: test.test.id.clone(),
+                propensity_ppm: vf_brain::PPM,
+                outcome: EpisodeOutcome {
+                    verified: s.outcome == "finding",
+                    kind: s.outcome,
+                    claim_type: s.claim_type,
+                    cvss4_vector: (!s.metrics.is_empty()).then(|| s.detail.clone()),
+                    caveats: s.caveats.into_iter().collect(),
+                    ledger_ref: self.decision_ref.clone(),
+                },
+                cost: Cost {
+                    requests: self.requests,
+                    writes: self.writes,
+                    duration_ms: started.elapsed().as_millis() as u64,
+                },
+            };
+            if let Some(log) = self.episodes.as_deref_mut() {
+                log.append(episode).map_err(|e| ExecError::Config(format!("episode log: {e}")))?;
+            }
+        }
+        Ok(report)
+    }
+
+    async fn run_inner(
         &mut self,
         test: &TestFile,
         subtests: &[TestFile],
@@ -215,7 +280,8 @@ impl<'a> Executor<'a> {
         )?;
 
         if let Some(outcome) = vf_verify::preflight(&candidate) {
-            self.ledger.append(Kind::Gate, json!({"stage": "preflight", "outcome": outcome}))?;
+            let e = self.ledger.append(Kind::Gate, json!({"stage": "preflight", "outcome": outcome}))?;
+            self.decision_ref = Some(e.hash);
             return Ok(RunReport::Preflight { outcome });
         }
 
@@ -230,7 +296,8 @@ impl<'a> Executor<'a> {
                     Ok(()) => {}
                     Err(Halt::Fatal(e)) => return Err(e),
                     Err(Halt::Stop(reason)) => {
-                        self.ledger.append(Kind::Note, json!({"event": "stopped", "reason": reason}))?;
+                        let e = self.ledger.append(Kind::Note, json!({"event": "stopped", "reason": reason}))?;
+                        self.decision_ref = Some(e.hash);
                         return Ok(RunReport::Stopped { reason });
                     }
                 }
@@ -244,7 +311,8 @@ impl<'a> Executor<'a> {
         let evidence = self.evidence(test, candidate, obs, cfg)?;
         evidence.validate().map_err(|e| ExecError::Config(format!("assembled evidence is invalid:\n{e}")))?;
         let outcome = vf_verify::run(&evidence, &GateContext::from_scope(&self.scope));
-        self.ledger.append(Kind::Gate, json!({"stage": "gates", "outcome": outcome}))?;
+        let e = self.ledger.append(Kind::Gate, json!({"stage": "gates", "outcome": outcome}))?;
+        self.decision_ref = Some(e.hash);
         Ok(RunReport::Gated { outcome, evidence: Box::new(evidence) })
     }
 
@@ -487,6 +555,10 @@ impl<'a> Executor<'a> {
                 "body_sha256": sha256_hex(body), "body_len": body.len(),
             }),
         )?;
+        self.requests += 1;
+        if i.method.changes_state() {
+            self.writes += 1;
+        }
         let x = self.client.send(&armed).await.map_err(|e| Halt::Stop(format!("http: {e}")))?;
         let content_type = x.headers.iter().find(|(k, _)| k == "content-type").map(|(_, v)| v.clone());
         self.ledger.append(
@@ -784,6 +856,34 @@ impl<'a> Executor<'a> {
             ledger_refs: obs.ledger_refs,
         })
     }
+}
+
+/// Deterministic context features for the episode log (PLAN §4.2): computed from the signed scope and the
+/// test, never from a model.
+fn context_features(scope: &ScopeFile, test: &TestFile) -> serde_json::Map<String, Value> {
+    let door_kinds: std::collections::BTreeSet<String> = scope
+        .door
+        .iter()
+        .map(|d| serde_json::to_value(d.kind).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or_default())
+        .collect();
+    let h = &test.test;
+    let object_level = vf_core::evidence::OBJECT_LEVEL_CLASSES.contains(&h.oracle_class.as_str());
+    let pairs: Vec<(&str, Value)> = vec![
+        ("environment", json!(scope.scope.environment)),
+        ("doors", json!(scope.door.len())),
+        ("door_kinds", json!(door_kinds)),
+        ("roles", json!(scope.roles.order.len())),
+        ("tenants", json!(scope.account.len())),
+        ("principals", json!(scope.principal.len())),
+        ("oracle_class", json!(h.oracle_class)),
+        ("vuln_type", json!(h.vuln_type)),
+        ("attacker_kind", json!(h.attacker.kind)),
+        ("object_level", json!(object_level)),
+        ("has_control", json!(h.control.is_some())),
+        ("steps", json!(test.step.len())),
+        ("write_steps", json!(test.step.iter().filter(|s| s.method.changes_state()).count())),
+    ];
+    pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
 }
 
 fn base_values(test: &TestFile) -> BTreeMap<String, String> {

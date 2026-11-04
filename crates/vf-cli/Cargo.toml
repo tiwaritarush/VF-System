@@ -17,6 +17,7 @@ vf-policy.workspace = true
 vf-verify.workspace = true
 vf-ledger.workspace = true
 vf-exec.workspace = true
+vf-brain.workspace = true
 vf-http.workspace = true
 tokio.workspace = true
 getrandom.workspace = true

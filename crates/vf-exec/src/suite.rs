@@ -169,9 +169,11 @@ pub async fn run_suite(
     let load = |f: &str| -> Result<TestFile, ExecError> {
         TestFile::load_toml(&read(f)?).map_err(|e| ExecError::Config(format!("{f}: {e}")))
     };
+    let tests = suite.case.iter().map(|c| load(&c.test)).collect::<Result<Vec<_>, _>>()?;
     let mut results = Vec::new();
-    for (n, case) in suite.case.iter().enumerate() {
-        let test = load(&case.test)?;
+    for (n, (case, test)) in suite.case.iter().zip(&tests).enumerate() {
+        // The suite picks cases in file order: the remaining cases are the options, chosen with certainty.
+        exec.set_choice("suite_order", tests[n..].iter().map(|t| t.test.id.clone()).collect());
         let subs = case.subtests.iter().map(|f| load(f)).collect::<Result<Vec<_>, _>>()?;
         let mut cfg = RunConfig {
             campaign_key,
@@ -179,7 +181,7 @@ pub async fn run_suite(
             approver: &mut *approver,
             lab_intent: gt.intended(&case.scenario),
         };
-        let report = exec.run(&test, &subs, &mut cfg).await?;
+        let report = exec.run(test, &subs, &mut cfg).await?;
         let summary = summarize(&report);
         let key = match twin {
             "vulnerable" => case.expect_vulnerable.as_deref().unwrap_or("vulnerable"),

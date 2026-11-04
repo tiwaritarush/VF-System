@@ -36,6 +36,8 @@ enum Cmd {
     /// Ledger tools.
     #[command(subcommand)]
     Ledger(LedgerCmd),
+    /// Validate an episode log and summarize it.
+    Episodes { file: PathBuf },
     /// Run one vf test against a live target under a signed scope, and print what the gates decided.
     Run {
         test: PathBuf,
@@ -77,6 +79,9 @@ struct Target {
     /// Ledger file to create (default: .vf/ledgers/<scope>-<time>.jsonl).
     #[arg(long)]
     ledger: Option<PathBuf>,
+    /// Episode log to append to (one record per test run; what the Brain learns from later).
+    #[arg(long, default_value = ".vf/episodes.jsonl")]
+    episodes: PathBuf,
     #[arg(long, default_value_t = 1)]
     arm_hours: u32,
     /// How writes are approved: ask for each one, auto-approve (lab scopes only), or refuse all.
@@ -184,6 +189,7 @@ struct Live {
     client: vf_http::Client,
     ledger: vf_ledger::Ledger,
     ledger_path: PathBuf,
+    episodes: vf_brain::EpisodeLog,
     approver: Box<dyn vf_exec::Approver>,
     key: [u8; 32],
     nonce: String,
@@ -208,6 +214,11 @@ fn live(t: &Target) -> Result<Live, Fail> {
     }
     let ledger =
         vf_ledger::Ledger::create(&ledger_path).map_err(|e| Fail(format!("{}: {e}", ledger_path.display()), 2))?;
+    if let Some(dir) = t.episodes.parent().filter(|d| !d.as_os_str().is_empty()) {
+        io(std::fs::create_dir_all(dir), dir)?;
+    }
+    let episodes =
+        vf_brain::EpisodeLog::open(&t.episodes).map_err(|e| Fail(format!("{}: {e}", t.episodes.display()), 1))?;
     let approver: Box<dyn vf_exec::Approver> = match t.approve.as_str() {
         "lab" if env != vf_core::scope::Environment::Lab => {
             return Err(Fail("--approve lab is only allowed with a lab scope".into(), 1));
@@ -219,7 +230,7 @@ fn live(t: &Target) -> Result<Live, Fail> {
     let mut key = [0u8; 32];
     let mut nonce = [0u8; 6];
     getrandom::fill(&mut key).and_then(|_| getrandom::fill(&mut nonce)).map_err(|e| Fail(e.to_string(), 2))?;
-    Ok(Live { kernel, client, ledger, ledger_path, approver, key, nonce: hex::encode(nonce) })
+    Ok(Live { kernel, client, ledger, ledger_path, episodes, approver, key, nonce: hex::encode(nonce) })
 }
 
 fn runtime() -> Result<tokio::runtime::Runtime, Fail> {
@@ -259,6 +270,7 @@ fn run(cli: Cli) -> Result<String, Fail> {
                         lab_intent,
                     };
                     vf_exec::Executor::new(&mut l.kernel, &mut l.client, &mut l.ledger)
+                        .with_episodes(&mut l.episodes)
                         .run(&test, &subs, &mut cfg)
                         .await
                 })
@@ -282,7 +294,8 @@ fn run(cli: Cli) -> Result<String, Fail> {
             let mut l = live(&target)?;
             let results = runtime()?
                 .block_on(async {
-                    let mut exec = vf_exec::Executor::new(&mut l.kernel, &mut l.client, &mut l.ledger);
+                    let mut exec = vf_exec::Executor::new(&mut l.kernel, &mut l.client, &mut l.ledger)
+                        .with_episodes(&mut l.episodes);
                     vf_exec::suite::run_suite(&mut exec, &dir, &gt, &twin, l.approver.as_mut(), l.key, &l.nonce).await
                 })
                 .map_err(|e| Fail(e.to_string(), 1))?;
@@ -375,6 +388,15 @@ fn run(cli: Cli) -> Result<String, Fail> {
                 Ok(format!("ok: signed by {signer}; scope \"{}\" is valid", s.scope.id))
             }
         },
+        Cmd::Episodes { file } => {
+            let eps = vf_brain::read_all(&file).map_err(|e| Fail(format!("{}: {e}", file.display()), 1))?;
+            let mut by_kind = std::collections::BTreeMap::<&str, usize>::new();
+            for e in &eps {
+                *by_kind.entry(e.outcome.kind.as_str()).or_default() += 1;
+            }
+            let requests: u64 = eps.iter().map(|e| u64::from(e.cost.requests)).sum();
+            Ok(format!("ok: {} episodes, {requests} requests, outcomes {by_kind:?}", eps.len()))
+        }
         Cmd::Ledger(LedgerCmd::Verify { file }) => {
             let v = vf_ledger::verify_file(&file).map_err(|e| Fail(format!("{}: {e}", file.display()), 1))?;
             Ok(format!("ok: {} entries, root {}", v.entries, v.root))

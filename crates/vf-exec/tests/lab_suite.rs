@@ -13,6 +13,7 @@ use vf_exec::suite::{CaseResult, GroundTruth, render, run_suite};
 use vf_exec::{Executor, LabAutoApprove};
 use vf_http::{Client, FileVault};
 use vf_ledger::Ledger;
+
 use vf_policy::Kernel;
 
 fn lab_dir() -> PathBuf {
@@ -56,10 +57,27 @@ async fn run(variant: twinlab::Variant) -> Vec<CaseResult> {
     let ledger_path = std::env::temp_dir().join(format!("vf-suite-{}-{id}-{port}.jsonl", std::process::id()));
     let _ = std::fs::remove_file(&ledger_path);
     let mut ledger = Ledger::create(&ledger_path).unwrap();
+    let episodes_path = ledger_path.with_extension("episodes.jsonl");
+    let _ = std::fs::remove_file(&episodes_path);
+    let mut episodes = vf_brain::EpisodeLog::open(&episodes_path).unwrap();
     let results = {
-        let mut exec = Executor::new(&mut kernel, &mut client, &mut ledger);
+        let mut exec = Executor::new(&mut kernel, &mut client, &mut ledger).with_episodes(&mut episodes);
         run_suite(&mut exec, &dir, &gt, key, &mut LabAutoApprove, [9; 32], "suite").await.unwrap()
     };
+
+    // One episode per case, each outcome pointing at the ledger entry where the gates decided it.
+    let eps = vf_brain::read_all(&episodes_path).unwrap();
+    assert_eq!(eps.len(), results.len());
+    let ledger_text = std::fs::read_to_string(&ledger_path).unwrap();
+    for (e, r) in eps.iter().zip(&results) {
+        assert_eq!(e.outcome.kind, r.summary.outcome);
+        assert_eq!(e.policy, "suite_order");
+        let decided = e.outcome.ledger_ref.as_ref().expect("every outcome is tied to the ledger");
+        assert!(ledger_text.contains(&format!("\"hash\":\"{decided}\"")), "{} points at a real ledger entry", e.chosen);
+    }
+    let preflight = eps.iter().find(|e| e.chosen == "lab.t2.magic-link-race").unwrap();
+    assert_eq!((preflight.outcome.kind.as_str(), preflight.cost.requests), ("void", 0), "preflight costs nothing");
+    std::fs::remove_file(&episodes_path).unwrap();
     println!("\n{variant:?} twin:\n{}", render(&results));
 
     let v = vf_ledger::verify_file(&ledger_path).unwrap();

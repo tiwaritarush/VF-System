@@ -1810,6 +1810,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
 
 [[package]]
+name = "vf-brain"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "vf-bus"
 version = "0.1.0"
 
@@ -1824,6 +1834,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tokio",
+ "vf-brain",
  "vf-core",
  "vf-exec",
  "vf-http",
@@ -1859,6 +1870,7 @@ dependencies = [
  "toml",
  "twinlab",
  "url",
+ "vf-brain",
  "vf-core",
  "vf-http",
  "vf-ledger",

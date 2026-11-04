@@ -145,7 +145,7 @@ cmd_prepare() {
 }
 
 cmd_exit_gate() {
-  [[ -f "$DATA/scope.vulnerable.toml.sig" ]] || cmd_prepare
+  cmd_prepare # always: rebuild vf, re-sign the scopes and rewrite the vault from the current suite
   cmd_status >/dev/null || { echo "start the lab first: ./lab/lab.sh up" >&2; exit 2; }
   cmd_reset >/dev/null
   mkdir -p "$DATA/ledgers"
@@ -154,7 +154,7 @@ cmd_exit_gate() {
     say "exit gate: $t twin"
     "$VF" suite "$SUITE" --scope "$DATA/scope.$t.toml" --trusted "$DATA/trusted" --vault "$DATA/lab.vault.toml" \
       --approve lab --ground-truth "$LAB/twinlab/ground_truth.toml" --twin "$t" \
-      --ledger "$DATA/ledgers/$t-$ts.jsonl" || rc=1
+      --ledger "$DATA/ledgers/$t-$ts.jsonl" --episodes "$DATA/episodes.jsonl" || rc=1
   done
   if [[ $rc == 0 ]]; then say "exit gate: PASS"; else say "exit gate: FAIL"; fi
   return $rc
