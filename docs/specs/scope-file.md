@@ -93,12 +93,38 @@ A test account **you own**. Secrets are never in this file.
 | `attacker_roles` | list | Which attacker-model rows this principal can play: `anonymous`, `other_tenant`, `low_privilege_member`, `victim` |
 | `auth.kind` | `"none"`, `"bearer"`, `"cookie"`, `"basic"` | |
 | `auth.vault_ref` | string | `vf://<scope-id>/<name>`. Required unless `kind = "none"` |
+| `auth.login` | string | Optional. A `[[login]]` recipe id: the Session Keeper logs the principal in (§ below) and `kind` (`bearer` or `cookie`) is the session it gets. The vault entry is then `username` + `password` |
 | `lineage.created_by` | string | `"self_signup"`, `"operator"`, or `"principal:<name>"`. Who created **this credential**: an invited user who set their own password is `self_signup`; an API key minted by the owner is `principal:<owner>` |
 | `lineage.authority` | string | The role whose authority created this credential |
 
 `attributes` (optional table of strings): the principal's identity **in the app**, e.g. `{ username = "alice", user_id = "1042" }`. Tests refer to it as `{attacker.username}`, so a test (and a PCF replayed by someone else, with their own principals) never confuses vf's principal name with the app's identifiers. Identifiers only: names that look like credentials (`password`, `token`, `secret`, `cookie`, `api_key`, `session`) are rejected.
 
 **Credential lineage is mandatory.** The attacker-model gate (G2) reads it. If `created_by` is another principal whose role is higher than this principal's role, any finding using this principal as the attacker is reframed as **delegated-authority behavior** naming that creator. In Phase 1 you fill this in by hand. R1 (Phase 3c) checks it automatically.
+
+### `[[login]]`: Session Keeper recipes
+
+How a principal with `auth.login` gets a session ([spec](session-keeper.md)). Declared here so the signature covers it: the kernel arms exactly this request without per-action approval.
+
+```toml
+[[login]]
+id = "password"
+door = "auth"
+method = "POST"
+path = "/login"
+json = { username = "{login.username}", password = "{login.password}" }
+token = "$.token"                 # bearer sessions: where the token is (or cookie = "sid" for cookie sessions)
+expires_in = "$.expires_in"       # optional: the lifetime in seconds
+mfa = { challenge = "$.mfa_challenge", path = "/login/mfa", json = { challenge = "{login.challenge}", code = "{login.code}" } }
+```
+
+| Field | Rule |
+|---|---|
+| `id` | Unique `[a-z0-9-]{1,32}` |
+| `door` | A door id; not `infrastructure` |
+| `method`, `path` | Fixed: no placeholders in the path |
+| `json` | Only `{login.username}` and `{login.password}`, filled from the vault when the request is sent; the kernel and the ledger see them unfilled |
+| `token` / `cookie` | Exactly one: the JSON path of a bearer token, or the `Set-Cookie` name of a session cookie |
+| `mfa` | Optional second factor: if the first response has `challenge`, a person supplies the code (`{login.code}`); vf never answers it |
 
 ### `[[account]]`
 

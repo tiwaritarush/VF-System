@@ -226,6 +226,17 @@ impl vf_exec::Approver for PromptApprove {
         std::io::stdin().lock().read_line(&mut line).ok()?;
         matches!(line.trim(), "y" | "Y" | "yes").then(|| "operator (terminal)".to_string())
     }
+
+    /// A second factor for a Session Keeper login: the operator types it; vf never answers one itself.
+    fn ask_human(&mut self, principal: &str, question: &str) -> Option<String> {
+        use std::io::{BufRead, Write};
+        eprint!("\nvf needs a person for {principal}: {question} ");
+        let _ = std::io::stderr().flush();
+        let mut line = String::new();
+        std::io::stdin().lock().read_line(&mut line).ok()?;
+        let answer = line.trim().to_string();
+        (!answer.is_empty()).then_some(answer)
+    }
 }
 
 struct Live {
@@ -585,9 +596,9 @@ enum VaultCmd {
     Put {
         /// e.g. vf://acme-prod/B_member
         vault_ref: String,
-        #[arg(long, value_parser = ["bearer", "cookie", "basic"])]
+        #[arg(long, value_parser = ["bearer", "cookie", "basic", "login"])]
         kind: String,
-        /// For basic auth: the user name (the password comes from stdin).
+        /// For basic auth or a Session Keeper login: the user name (the password comes from stdin).
         #[arg(long)]
         user: Option<String>,
     },
@@ -617,7 +628,8 @@ fn vault(cmd: VaultCmd) -> Result<String, Fail> {
                 ("bearer", _) => vf_http::Credential::Bearer(secret),
                 ("cookie", _) => vf_http::Credential::Cookie(secret),
                 ("basic", Some(user)) => vf_http::Credential::Basic { user, password: secret },
-                _ => return Err(Fail("--kind basic needs --user".into(), 2)),
+                ("login", Some(username)) => vf_http::Credential::Login { username, password: secret },
+                _ => return Err(Fail("--kind basic and --kind login need --user".into(), 2)),
             };
             k.store(&vault_ref, &c).map_err(kerr)?;
             Ok(format!("stored {vault_ref} in the OS keychain"))

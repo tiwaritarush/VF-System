@@ -127,6 +127,28 @@ pub struct Webhook {
     pub signing_secret: String,
 }
 
+/// A password login's session (Session Keeper tests): valid until `expires_at`.
+#[derive(Debug, Clone)]
+pub struct LoginSession {
+    pub user: String,
+    pub expires_at: std::time::Instant,
+}
+
+/// A pending second factor: the code goes to the user's lab mailbox.
+#[derive(Debug, Clone)]
+pub struct MfaChallenge {
+    pub user: String,
+    pub code: String,
+}
+
+/// Lab passwords. Not secrets: every lab principal's password is `pw-<name>`.
+pub fn lab_password(user: &str) -> String {
+    format!("pw-{user}")
+}
+
+/// Users whose login asks for a second factor.
+pub const MFA_USERS: &[&str] = &["B_owner"];
+
 #[derive(Debug, Clone)]
 pub struct MagicLink {
     pub token: String,
@@ -148,6 +170,10 @@ pub struct Store {
     pub magic_links: BTreeMap<String, MagicLink>,
     /// user → session tokens from magic links
     pub sessions: BTreeMap<String, String>,
+    /// token → password-login session
+    pub login_sessions: BTreeMap<String, LoginSession>,
+    /// challenge → pending second factor
+    pub mfa: BTreeMap<String, MfaChallenge>,
 }
 
 impl Store {

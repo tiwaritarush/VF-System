@@ -40,7 +40,7 @@ start() { # name port vulnerable
   # The only local change: bind to 127.0.0.1 on our port with debug off (upstream: 0.0.0.0:5000, debug on).
   sed -i "s/vuln_app.run(host='0.0.0.0', port=5000, debug=True)/vuln_app.run(host='127.0.0.1', port=$2, debug=False)/" "$dir/app.py"
   grep -q "port=$2" "$dir/app.py" || { echo "couldn't set VAmPI's bind address" >&2; exit 2; }
-  (cd "$dir" && exec env vulnerable="$3" tokentimetolive=86400 "$DATA/venv/bin/python" app.py) \
+  (cd "$dir" && exec env vulnerable="$3" tokentimetolive=300 "$DATA/venv/bin/python" app.py) \
     </dev/null >"$DATA/$1.log" 2>&1 &
   echo $! >"$DATA/$1.pid"
   for _ in $(seq 1 60); do curl -fsS --noproxy '*' "http://127.0.0.1:$2/" >/dev/null 2>&1 && break; sleep 0.5; done
@@ -57,14 +57,16 @@ cmd_up() {
   install
   start vuln 5001 1
   start fixed 5002 0
-  # Tokens for the seeded accounts, into a vault outside the repo (JWTs valid for a day).
+  # The seeded accounts' logins, into a vault outside the repo. vf's Session Keeper logs in with them
+  # (VAmPI's JWTs last 5 minutes here); the token() check below only confirms the logins work.
   {
     echo 'format = "vf.vault/1"'
     for pair in "vampi-vuln 5001" "vampi-fixed 5002"; do
       set -- $pair
       for up in "name1 pass1" "name2 pass2" "admin pass1"; do
         set -- $pair $up
-        printf '[credential."vf://%s/%s"]\nbearer = "%s"\n' "$1" "$3" "$(token "$2" "$3" "$4")"
+        token "$2" "$3" "$4" >/dev/null
+        printf '[credential."vf://%s/%s"]\nusername = "%s"\npassword = "%s"\n' "$1" "$3" "$3" "$4"
       done
     done
   } >"$DATA/vault.toml"
@@ -89,7 +91,13 @@ cmd_exit_gate() {
     rm -f "$DATA/scope.$t.toml.sig"
     "$VF" scope sign "$DATA/scope.$t.toml" --key "$key" >/dev/null
   done
-  for n in vuln fixed; do curl -fsS --noproxy '*' "http://127.0.0.1:$([[ $n == vuln ]] && echo 5001 || echo 5002)/createdb" >/dev/null; done
+  # VAmPI's /createdb picks random book titles and can collide with one already there (a 500); try again.
+  for port in 5001 5002; do
+    for try in 1 2 3 4 5; do
+      curl -fsS --noproxy '*' "http://127.0.0.1:$port/createdb" >/dev/null 2>&1 && break
+      [[ $try == 5 ]] && { echo "VAmPI on :$port won't reset" >&2; exit 2; }
+    done
+  done
   mkdir -p "$DATA/ledgers"
   for t in vulnerable fixed; do
     say "VAmPI exit gate: $t"

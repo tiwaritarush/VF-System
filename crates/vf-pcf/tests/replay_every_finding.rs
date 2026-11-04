@@ -36,6 +36,15 @@ async fn twin(v: twinlab::Variant) -> u16 {
     port
 }
 
+/// B_member logs in through the Session Keeper (a username and password); the rest use fixed lab tokens.
+fn cred(name: &str) -> String {
+    if name == "B_member" {
+        "username = \"B_member\"\npassword = \"pw-B_member\"\n".into()
+    } else {
+        format!("bearer = \"{}\"\n", token(name))
+    }
+}
+
 fn token(name: &str) -> String {
     if name == "A_key_by_owner" { "vfk_seed_a_owner_minted_member".into() } else { format!("lab-{name}") }
 }
@@ -54,7 +63,7 @@ fn triager_scope(port: u16) -> (ScopeFile, FileVault) {
     let scope = ScopeFile::load(&text).unwrap();
     let mut vault = String::from("format = \"vf.vault/1\"\n");
     for n in NAMES {
-        vault.push_str(&format!("[credential.\"vf://triager-lab/tri_{n}\"]\nbearer = \"{}\"\n", token(n)));
+        vault.push_str(&format!("[credential.\"vf://triager-lab/tri_{n}\"]\n{}", cred(n)));
     }
     (scope, FileVault::parse(&vault).unwrap())
 }
@@ -95,7 +104,7 @@ async fn every_finding_reproduces_for_someone_else_and_none_on_the_fixed_twin() 
     let scope = ScopeFile::load(&scope_text).unwrap();
     let mut vault = String::from("format = \"vf.vault/1\"\n");
     for n in NAMES {
-        vault.push_str(&format!("[credential.\"vf://twinlab-vuln/{n}\"]\nbearer = \"{}\"\n", token(n)));
+        vault.push_str(&format!("[credential.\"vf://twinlab-vuln/{n}\"]\n{}", cred(n)));
     }
     let mut op = setup(&scope, FileVault::parse(&vault).unwrap(), "operator").await;
     let suite: Suite = toml::from_str(&std::fs::read_to_string(dir.join("suite.toml")).unwrap()).unwrap();

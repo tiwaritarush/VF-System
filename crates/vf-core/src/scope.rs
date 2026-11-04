@@ -37,6 +37,9 @@ pub struct ScopeFile {
     pub door: Vec<Door>,
     /// vf's own callback listener, webhook receiver and mail sink (PLAN §0c "Campaign Infrastructure Kit").
     pub infrastructure: Option<Infrastructure>,
+    /// Login recipes for the Session Keeper.
+    #[serde(default)]
+    pub login: Vec<LoginRecipe>,
 }
 
 /// The campaign's own infrastructure: where vf listens and the public URL targets reach it on.
@@ -228,6 +231,42 @@ pub enum AuthKind {
 pub struct Auth {
     pub kind: AuthKind,
     pub vault_ref: Option<String>,
+    /// A `[[login]]` recipe id: the Session Keeper logs in with the vault's username and password and uses
+    /// the session it gets (`kind` says whether that's a bearer token or a cookie).
+    pub login: Option<String>,
+}
+
+/// How the Session Keeper logs a principal in (PLAN §0c "Session Keeper"). The request is declared here, in
+/// the signed scope, so the kernel arms it without per-action approval. `{login.username}` and
+/// `{login.password}` come from the vault at send time; nothing else sees them.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoginRecipe {
+    pub id: String,
+    /// A door id (not `infrastructure`).
+    pub door: String,
+    pub method: crate::dsl::Method,
+    pub path: String,
+    /// The JSON body, with `{login.username}` and `{login.password}`.
+    pub json: serde_json::Value,
+    /// For bearer sessions: where the token is in the JSON response.
+    pub token: Option<String>,
+    /// For cookie sessions: the `Set-Cookie` name that carries the session.
+    pub cookie: Option<String>,
+    /// Where the lifetime in seconds is in the JSON response, if the app says.
+    pub expires_in: Option<String>,
+    /// A second factor. vf never answers it itself: the code comes from a person.
+    pub mfa: Option<MfaStep>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MfaStep {
+    /// Where the challenge is in the first response; if it's there, a second factor is needed.
+    pub challenge: String,
+    pub path: String,
+    /// The JSON body, with `{login.challenge}` and `{login.code}`.
+    pub json: serde_json::Value,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -306,6 +345,10 @@ impl ScopeFile {
         self.principal.iter().find(|p| p.name == name)
     }
 
+    pub fn login_recipe(&self, id: &str) -> Option<&LoginRecipe> {
+        self.login.iter().find(|l| l.id == id)
+    }
+
     pub fn door(&self, id: &str) -> Option<&Door> {
         self.door.iter().find(|d| d.id == id)
     }
@@ -373,6 +416,7 @@ impl ScopeFile {
         self.validate_principals(&mut is);
         self.validate_doors(&mut is);
         self.validate_infrastructure(&mut is);
+        self.validate_logins(&mut is);
         is.into_result()
     }
 
@@ -550,6 +594,73 @@ impl ScopeFile {
         }
     }
 
+    fn validate_logins(&self, is: &mut Issues) {
+        let mut ids = BTreeSet::new();
+        for (n, l) in self.login.iter().enumerate() {
+            let at = |f: &str| format!("login[{n}].{f}");
+            if !is_ident(&l.id, 1, 32, b"-", false) || !ids.insert(&l.id) {
+                is.push(at("id"), "must be a unique [a-z0-9-]{1,32}");
+            }
+            match self.door(&l.door) {
+                None => is.push(at("door"), format!("unknown door \"{}\"", l.door)),
+                Some(d) if d.kind == DoorKind::Infrastructure => {
+                    is.push(at("door"), "a login goes to the target, not vf's listener")
+                }
+                Some(_) => {}
+            }
+            let paths = std::iter::once(("path", &l.path)).chain(l.mfa.as_ref().map(|m| ("mfa.path", &m.path)));
+            for (f, p) in paths {
+                if !p.starts_with('/') || p.contains("://") || p.contains('{') {
+                    is.push(at(f), "must be a fixed path relative to the door, starting with '/'");
+                }
+            }
+            let allowed = |v: &serde_json::Value, names: &[&str], f: &str, is: &mut Issues| {
+                let mut strs = Vec::new();
+                json_strings(v, &mut strs);
+                for s in strs {
+                    match crate::dsl::placeholders(s) {
+                        Err(e) => is.push(at(f), e),
+                        Ok(ps) => {
+                            for p in ps.iter().filter(|p| !names.contains(&p.as_str())) {
+                                is.push(at(f), format!("only {names:?} can be used here, not \"{{{p}}}\""));
+                            }
+                        }
+                    }
+                }
+            };
+            allowed(&l.json, &["login.username", "login.password"], "json", is);
+            if let Some(m) = &l.mfa {
+                allowed(&m.json, &["login.challenge", "login.code"], "mfa.json", is);
+                if crate::jsonpath::parse(&m.challenge).is_none() {
+                    is.push(at("mfa.challenge"), "outside the allowed JSON path subset");
+                }
+            }
+            for (f, p) in [("token", &l.token), ("expires_in", &l.expires_in)] {
+                if p.as_deref().is_some_and(|p| crate::jsonpath::parse(p).is_none()) {
+                    is.push(at(f), "outside the allowed JSON path subset");
+                }
+            }
+            if l.token.is_some() == l.cookie.is_some() {
+                is.push(at("token"), "give exactly one of token (bearer sessions) or cookie (cookie sessions)");
+            }
+        }
+        for (n, p) in self.principal.iter().enumerate() {
+            let Some(id) = &p.auth.login else { continue };
+            let at = format!("principal[{n}].auth.login");
+            match (self.login_recipe(id), p.auth.kind) {
+                (None, _) => is.push(at, format!("no [[login]] \"{id}\"")),
+                (Some(l), AuthKind::Bearer) if l.token.is_none() => {
+                    is.push(at, "kind = \"bearer\" needs a recipe with token")
+                }
+                (Some(l), AuthKind::Cookie) if l.cookie.is_none() => {
+                    is.push(at, "kind = \"cookie\" needs a recipe with cookie")
+                }
+                (Some(_), AuthKind::Bearer | AuthKind::Cookie) => {}
+                (Some(_), _) => is.push(at, "a login session is a bearer token or a cookie"),
+            }
+        }
+    }
+
     fn validate_infrastructure(&self, is: &mut Issues) {
         let Some(i) = &self.infrastructure else { return };
         let addr = |path: &str, v: &str, is: &mut Issues| {
@@ -598,6 +709,15 @@ impl ScopeFile {
                 is.push("infrastructure.mail.domain", "must be a lowercase DNS name");
             }
         }
+    }
+}
+
+fn json_strings<'a>(v: &'a serde_json::Value, out: &mut Vec<&'a str>) {
+    match v {
+        serde_json::Value::String(s) => out.push(s),
+        serde_json::Value::Array(a) => a.iter().for_each(|x| json_strings(x, out)),
+        serde_json::Value::Object(o) => o.values().for_each(|x| json_strings(x, out)),
+        _ => {}
     }
 }
 

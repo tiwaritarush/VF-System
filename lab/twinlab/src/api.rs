@@ -18,6 +18,20 @@ use crate::variant::{Scenario, Variant};
 pub struct App {
     pub variant: Variant,
     pub store: Arc<Mutex<Store>>,
+    pub options: Options,
+}
+
+/// Lab knobs that aren't scenarios: both twins behave the same way.
+#[derive(Debug, Clone, Copy)]
+pub struct Options {
+    /// How long a password-login session lasts.
+    pub session_ttl: std::time::Duration,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self { session_ttl: std::time::Duration::from_secs(900) }
+    }
 }
 
 impl App {
@@ -27,7 +41,11 @@ impl App {
 }
 
 pub fn router(variant: Variant) -> Router {
-    let app = App { variant, store: Arc::new(Mutex::new(Store::seeded())) };
+    router_with(variant, Options::default())
+}
+
+pub fn router_with(variant: Variant, options: Options) -> Router {
+    let app = App { variant, store: Arc::new(Mutex::new(Store::seeded())), options };
     Router::new()
         .route("/api/v1/invoices", get(list_invoices).post(create_invoice))
         .route("/api/v1/invoices/{id}", get(get_invoice).delete(delete_invoice))
@@ -52,12 +70,15 @@ pub fn router(variant: Variant) -> Router {
         .route("/api/v1/users", get(list_users))
         .route("/api/v1/users/{name}", get(get_user))
         .route("/api/v1/users/{name}/role", put(set_user_role))
+        .route("/auth/login", post(login))
+        .route("/auth/login/mfa", post(login_mfa))
         .route("/auth/magic-link", post(request_magic_link))
         .route("/auth/magic/{token}", post(redeem_magic_link))
         .route("/docs/roles", get(docs_roles))
         .route("/lab/health", get(health))
         .route("/lab/reset", post(reset))
         .route("/lab/mailbox/{user}", get(mailbox))
+        .route("/lab/sessions/expire", post(expire_sessions))
         .with_state(app)
 }
 
@@ -112,6 +133,9 @@ fn who(db: &Store, headers: &HeaderMap) -> Option<Who> {
     let token = headers.get(header::AUTHORIZATION)?.to_str().ok()?.strip_prefix("Bearer ")?;
     let user_name = if let Some(name) = token.strip_prefix("lab-") {
         name.to_string()
+    } else if token.starts_with("lsess_") {
+        let s = db.login_sessions.get(token).filter(|s| s.expires_at > std::time::Instant::now())?;
+        s.user.clone()
     } else if token.starts_with("sess_") {
         db.sessions.iter().find(|(_, t)| t.as_str() == token).map(|(u, _)| u.clone())?
     } else if token.starts_with("vfk_") {
@@ -530,6 +554,52 @@ async fn list_users(State(app): State<App>, headers: HeaderMap) -> Response {
 
 // ---------- magic links (T2) ----------
 
+fn start_session(app: &App, db: &mut Store, user: String) -> Response {
+    let token = db.token("lsess_");
+    let ttl = app.options.session_ttl;
+    db.login_sessions
+        .insert(token.clone(), crate::store::LoginSession { user, expires_at: std::time::Instant::now() + ttl });
+    reply(200, json!({"token": token, "expires_in": ttl.as_secs()}))
+}
+
+/// Password login. Users in `MFA_USERS` get a challenge; the code goes to their lab mailbox.
+async fn login(State(app): State<App>, body: Bytes) -> Response {
+    let mut db = app.db();
+    let Some(b) = body_json(&body) else { return bad_request("invalid JSON body") };
+    let (user, password) = (b["username"].as_str().unwrap_or_default(), b["password"].as_str().unwrap_or_default());
+    if !db.users.contains_key(user) || password != crate::store::lab_password(user) {
+        return reply(401, json!({"error": "bad credentials"}));
+    }
+    let user = user.to_string();
+    if crate::store::MFA_USERS.contains(&user.as_str()) {
+        let challenge = db.token("mfa_");
+        let code = db.token("")[..6].chars().map(|c| char::from(b'0' + (c as u8 % 10))).collect::<String>();
+        db.mfa.insert(challenge.clone(), crate::store::MfaChallenge { user, code });
+        return reply(200, json!({"mfa_required": true, "mfa_challenge": challenge}));
+    }
+    start_session(&app, &mut db, user)
+}
+
+async fn login_mfa(State(app): State<App>, body: Bytes) -> Response {
+    let mut db = app.db();
+    let Some(b) = body_json(&body) else { return bad_request("invalid JSON body") };
+    let challenge = b["challenge"].as_str().unwrap_or_default().to_string();
+    match db.mfa.get(&challenge) {
+        Some(m) if b["code"].as_str() == Some(m.code.as_str()) => {
+            let user = m.user.clone();
+            db.mfa.remove(&challenge);
+            start_session(&app, &mut db, user)
+        }
+        _ => reply(401, json!({"error": "bad code"})),
+    }
+}
+
+/// Lab control: end every password-login session now (out of scope in every scope file).
+async fn expire_sessions(State(app): State<App>) -> Response {
+    app.db().login_sessions.clear();
+    no_content()
+}
+
 async fn request_magic_link(State(app): State<App>, body: Bytes) -> Response {
     let mut db = app.db();
     let Some(b) = body_json(&body) else { return bad_request("invalid JSON body") };
@@ -581,13 +651,14 @@ async fn reset(State(app): State<App>) -> Response {
 /// Lab-only inbox, so tests can read magic links. Out of scope in every scope file.
 async fn mailbox(State(app): State<App>, Path(user): Path<String>) -> Response {
     let db = app.db();
-    let links: Vec<Value> = db
+    let mut items: Vec<Value> = db
         .magic_links
         .values()
         .filter(|l| l.user == user && l.redemptions < 2)
         .map(|l| json!({"link": format!("/auth/magic/{}", l.token)}))
         .collect();
-    reply(200, json!(links))
+    items.extend(db.mfa.values().filter(|m| m.user == user).map(|m| json!({"mfa_code": m.code})));
+    reply(200, json!(items))
 }
 
 // ---------- setup and cleanup endpoints (identical in both twins) ----------

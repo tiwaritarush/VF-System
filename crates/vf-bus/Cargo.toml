@@ -11,6 +11,7 @@ publish.workspace = true
 vf-core.workspace = true
 vf-policy.workspace = true
 vf-http.workspace = true
+vf-session.workspace = true
 vf-ledger.workspace = true
 rusqlite.workspace = true
 base64.workspace = true

@@ -43,6 +43,8 @@ pub enum Denied {
     ResolvedAddress(IpAddr),
     #[error("header \"{0}\" is injected by the kernel's client, never by the request")]
     CredentialHeader(String),
+    #[error("login {0}")]
+    LoginMismatch(String),
 }
 
 /// What an engine wants to send. Becomes an [`ArmedRequest`] only through [`Kernel::authorize`].
@@ -57,6 +59,8 @@ pub struct RequestIntent {
     pub body: Option<Vec<u8>>,
     /// Treat as a write even if the method is safe (a test flagged it, e.g. an app that resets on GET).
     pub write: bool,
+    /// A Session Keeper login: the id of the scope's `[[login]]` recipe this request carries out.
+    pub login: Option<String>,
 }
 
 /// Headers a request may never carry itself; credentials come from the vault, injected by `vf-http`.
@@ -64,7 +68,16 @@ pub const CREDENTIAL_HEADERS: &[&str] = &["authorization", "cookie", "proxy-auth
 
 impl RequestIntent {
     pub fn new(method: Method, url: Url, principal: impl Into<String>, class: CapabilityClass) -> Self {
-        Self { method, url, principal: principal.into(), class, headers: Vec::new(), body: None, write: false }
+        Self {
+            method,
+            url,
+            principal: principal.into(),
+            class,
+            headers: Vec::new(),
+            body: None,
+            write: false,
+            login: None,
+        }
     }
 
     /// Stable digest shown to the human who approves a write. Covers the whole request, body included,
@@ -72,8 +85,11 @@ impl RequestIntent {
     pub fn digest(&self) -> String {
         let mut h = Sha256::new();
         h.update(
-            format!("{:?} {} as {} [{:?}] write={}\n", self.method, self.url, self.principal, self.class, self.write)
-                .as_bytes(),
+            format!(
+                "{:?} {} as {} [{:?}] write={} login={:?}\n",
+                self.method, self.url, self.principal, self.class, self.write, self.login
+            )
+            .as_bytes(),
         );
         for (k, v) in &self.headers {
             h.update(format!("{}: {v}\n", k.to_ascii_lowercase()).as_bytes());
@@ -104,6 +120,12 @@ pub trait Approver {
     /// Lab-only approvers are refused under an `authorized` scope.
     fn lab_only(&self) -> bool {
         false
+    }
+    /// Ask a person for something only they can give (an MFA code for `principal`). vf never answers these
+    /// itself; `None` means no one did, and that principal's work pauses.
+    fn ask_human(&mut self, principal: &str, question: &str) -> Option<String> {
+        let _ = (principal, question);
+        None
     }
 }
 
@@ -232,8 +254,16 @@ impl Kernel {
         if self.sent >= self.scope.limits.max_requests {
             return Err(Denied::BudgetExhausted(self.sent));
         }
+        // A login the signed scope declares for this principal is pre-authorized by that signature.
+        let login = match &intent.login {
+            None => false,
+            Some(id) => {
+                self.login_matches(&intent, id)?;
+                true
+            }
+        };
         // A write to vf's own listener changes nothing on the target, so it needs no approval.
-        let approved_by = if !infrastructure && (intent.method.changes_state() || intent.write) {
+        let approved_by = if !infrastructure && !login && (intent.method.changes_state() || intent.write) {
             match approval {
                 None => return Err(Denied::NeedsApproval(intent.digest())),
                 Some(ap) if ap.digest != intent.digest() => return Err(Denied::ApprovalMismatch),
@@ -245,6 +275,26 @@ impl Kernel {
         let seq = self.sent;
         self.sent += 1;
         Ok(ArmedRequest { intent, seq, approved_by, infrastructure })
+    }
+}
+
+impl Kernel {
+    /// A login intent must be exactly a declared recipe step (first request or the MFA step) for a principal
+    /// that uses that recipe.
+    fn login_matches(&self, intent: &RequestIntent, id: &str) -> Result<(), Denied> {
+        let bad = |why: &str| Err(Denied::LoginMismatch(format!("{id}: {why}")));
+        let Some(recipe) = self.scope.login_recipe(id) else { return bad("no such recipe in the scope") };
+        if self.scope.principal(&intent.principal).and_then(|p| p.auth.login.as_deref()) != Some(id) {
+            return bad("the principal doesn't log in with it");
+        }
+        let Some(door) = self.scope.door(&recipe.door) else { return bad("unknown door") };
+        let base = door.base.trim_end_matches('/');
+        let declared = std::iter::once(&recipe.path).chain(recipe.mfa.as_ref().map(|m| &m.path));
+        let url = intent.url.as_str();
+        if intent.method != recipe.method || !declared.into_iter().any(|p| url == format!("{base}{p}")) {
+            return bad("the request isn't the declared one");
+        }
+        Ok(())
     }
 }
 

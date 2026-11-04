@@ -43,6 +43,8 @@ fn matches(cred: &Credential, h: &[(String, String)]) -> bool {
             let have = cookie_pairs(have);
             cookie_pairs(c).iter().all(|p| have.contains(p))
         }),
+        // A login principal's session is minted at run time, so a recorded one can't be matched to it.
+        Credential::Login { .. } => false,
     }
 }
 

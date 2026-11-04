@@ -18,4 +18,4 @@ Pinned to commit `f16052d`, run natively from a clone. The only local change is 
 
 VAmPI users have no organizations, so each user is modeled as its own tenant: "another user" is an other-tenant attacker, and the same-organization check stays meaningful. VAmPI has no way to delete a book, so V1 cleans up with VAmPI's own reset endpoint, a `GET` that writes; the test flags it `write = true`, so the kernel asks for approval like any write.
 
-Seeded accounts (`name1`/`pass1`, `name2`/`pass2`, `admin`/`pass1`) log in at startup; their tokens go into `lab/.data/vampi/vault.toml` (0600, outside the repo).
+Seeded accounts (`name1`/`pass1`, `name2`/`pass2`, `admin`/`pass1`): their usernames and passwords go into `lab/.data/vampi/vault.toml` (0600, outside the repo), and vf's Session Keeper logs them in through VAmPI's own `POST /users/v1/login` (the scope's `[[login]]` recipe) at the start of every clean session. VAmPI runs here with 5-minute JWTs.

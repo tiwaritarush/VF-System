@@ -16,6 +16,7 @@ vf-verify.workspace = true
 vf-ledger.workspace = true
 vf-brain.workspace = true
 vf-infra.workspace = true
+vf-session.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 hex.workspace = true

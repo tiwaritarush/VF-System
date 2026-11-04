@@ -31,6 +31,12 @@ fn vault_for(scope: &ScopeFile) -> FileVault {
     let mut text = String::from("format = \"vf.vault/1\"\n");
     for p in &scope.principal {
         let Some(r) = &p.auth.vault_ref else { continue };
+        if p.auth.login.is_some() {
+            // Session Keeper: the app identity and its lab password.
+            let user = p.attributes.get("username").cloned().unwrap_or_else(|| p.name.clone());
+            text.push_str(&format!("[credential.\"{r}\"]\nusername = \"{user}\"\npassword = \"pw-{user}\"\n"));
+            continue;
+        }
         let token = if p.name == "A_key_by_owner" {
             "vfk_seed_a_owner_minted_member".to_string()
         } else {

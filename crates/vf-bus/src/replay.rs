@@ -178,6 +178,10 @@ impl Replayer<'_> {
             .collect();
         intent.body = body;
 
+        // A principal that logs in gets a live session first (Session Keeper).
+        vf_session::ensure(self.kernel, self.client, self.ledger, approver, principal)
+            .await
+            .map_err(|e| BusError::Invalid(e.to_string()))?;
         let armed = match self.kernel.authorize(intent.clone(), chrono::Utc::now(), None) {
             Ok(a) => a,
             Err(Denied::NeedsApproval(digest)) => {

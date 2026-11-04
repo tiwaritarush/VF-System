@@ -2437,6 +2437,7 @@ dependencies = [
  "vf-http",
  "vf-ledger",
  "vf-policy",
+ "vf-session",
 ]
 
 [[package]]
@@ -2520,6 +2521,7 @@ dependencies = [
  "vf-ledger",
  "vf-oracle",
  "vf-policy",
+ "vf-session",
  "vf-verify",
 ]
 
@@ -2642,6 +2644,22 @@ dependencies = [
  "vf-pcf",
  "vf-policy",
  "vf-verify",
+]
+
+[[package]]
+name = "vf-session"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "hex",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "url",
+ "vf-core",
+ "vf-http",
+ "vf-ledger",
+ "vf-policy",
 ]
 
 [[package]]

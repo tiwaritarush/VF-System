@@ -4,5 +4,5 @@ pub mod api;
 pub mod store;
 pub mod variant;
 
-pub use api::router;
+pub use api::{Options, router, router_with};
 pub use variant::{Scenario, Variant};

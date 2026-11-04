@@ -38,6 +38,8 @@ Credentials can live in the **OS keychain** (`vf vault put | import | check | rm
 
 **"Could forge" and "forged" are different claims.** The Infrastructure Kit (`vf-infra`) is vf's own listener, declared in the signed scope: HTTP callbacks, webhook receivers that verify signatures the way the victim's endpoint would, a DNS listener and a catch-all mail sink, all tied to the run by an unguessable token. A test's `impact` step exercises the consequence: on the twin, the member signs a webhook delivery with the secret it read and the owner's endpoint accepts it, after a genuine delivery from the app verified first. Only then is the impact observed and SI:L allowed; a wrong key or an unverifiable receiver leaves it inferred. Cleanup rotates the leaked secret and checks the app no longer signs with it, or the finding is held. vf never sends a target credential to its own listener.
 
+**Sessions are kept, never improvised.** The Session Keeper logs principals in with a recipe declared in the signed scope, filling the password from the vault only as the request leaves: the kernel and the ledger see a placeholder. Each clean session logs in afresh; a session the app revokes is re-established once; a second factor is handed to a person and never answered by vf; and a principal that can't get a session pauses only its own campaign jobs. In the exit gate, B_member logs in with a password every clean session.
+
 **On a third-party app too:** [VAmPI](lab/thirdparty/vampi/README.md), a vulnerable API someone else wrote, has a `vulnerable=1/0` switch, so it's a twin pair vf didn't design. Its vulnerable instance gives exactly its three documented bugs as findings (BOLA at AC:L, admin registration at PR:N, another user's password at VC:H/VI:H); its fixed instance gives 0.
 
 Phase 1 is built except for what needs outside inputs: known-bug tests on crAPI and Juice Shop (not runnable in the build sandbox), and the `ldbb` comparison (not in this repository). See [docs/STATUS.md](docs/STATUS.md).
@@ -60,6 +62,7 @@ crates/
   vf-pcf      Proof-Carrying Findings: signed bundles, open/verify, bind, replay
   vf-report   caveat-first Markdown reports from bundles, vf-authored VRT mapping
   vf-infra    Infrastructure Kit: callback listener, webhook receivers, DNS, mail sink
+  vf-session  Session Keeper: declared logins, re-login, second factors from a person
 lab/
   twinlab     twin app: --variant vulnerable | fixed; vf-tests/ is the exit-gate suite
   lab.sh      one-command lab, prepare (signed scopes + vault), exit-gate

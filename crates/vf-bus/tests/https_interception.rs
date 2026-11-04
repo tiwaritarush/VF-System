@@ -48,7 +48,8 @@ async fn browser_https_is_intercepted_only_for_in_scope_origins() {
     let port = https_twin(&target_ca).await;
     let origin = format!("https://localhost:{port}");
 
-    let scope = ScopeFile::load(&SCOPE.replace("http://127.0.0.1:8081", &origin)).unwrap();
+    let scope = ScopeFile::load(&SCOPE.replace(", login = \"password\"", "").replace("http://127.0.0.1:8081", &origin))
+        .unwrap();
     let vault: Arc<dyn Vault> = Arc::new(
         FileVault::parse(
             "format = \"vf.vault/1\"\n[credential.\"vf://twinlab-vuln/A_member\"]\nbearer = \"lab-A_member\"\n",

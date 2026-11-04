@@ -23,6 +23,15 @@ fn lab() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lab/twinlab")
 }
 
+/// B_member logs in through the Session Keeper (a username and password); the rest use fixed lab tokens.
+fn cred(name: &str) -> String {
+    if name == "B_member" {
+        "username = \"B_member\"\npassword = \"pw-B_member\"\n".into()
+    } else {
+        format!("bearer = \"{}\"\n", token(name))
+    }
+}
+
 fn token(name: &str) -> String {
     if name == "A_key_by_owner" { "vfk_seed_a_owner_minted_member".into() } else { format!("lab-{name}") }
 }
@@ -42,7 +51,7 @@ async fn caveat_first_report_for_every_twin_finding() {
     let infra = vf_infra::Infra::start(scope.infrastructure.as_ref().unwrap()).await.unwrap();
     let mut vault = String::from("format = \"vf.vault/1\"\n");
     for n in NAMES {
-        vault.push_str(&format!("[credential.\"vf://twinlab-vuln/{n}\"]\nbearer = \"{}\"\n", token(n)));
+        vault.push_str(&format!("[credential.\"vf://twinlab-vuln/{n}\"]\n{}", cred(n)));
     }
     let mut kernel = Kernel::new(scope.clone());
     kernel.arm(Utc::now(), 1).unwrap();

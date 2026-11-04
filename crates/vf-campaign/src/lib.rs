@@ -27,6 +27,9 @@ pub enum JobState {
     Done,
     Failed,
     Interrupted,
+    /// Waiting for a principal's session (login failed or a second factor went unanswered). Its cleanup ran;
+    /// `resume` re-queues it once the session can be had.
+    Paused,
 }
 
 impl JobState {
@@ -37,6 +40,7 @@ impl JobState {
             Self::Done => "done",
             Self::Failed => "failed",
             Self::Interrupted => "interrupted",
+            Self::Paused => "paused",
         }
     }
     fn parse(s: &str) -> Self {
@@ -45,6 +49,7 @@ impl JobState {
             "done" => Self::Done,
             "failed" => Self::Failed,
             "interrupted" => Self::Interrupted,
+            "paused" => Self::Paused,
             _ => Self::Queued,
         }
     }
@@ -166,8 +171,18 @@ impl Queue {
                 json!({"event": "job_resumed", "job": id, "warning": "the interrupted run's cleanup was not verified"}),
             )?;
         }
-        self.conn.execute("UPDATE job SET state = 'queued', updated = ?1 WHERE state = 'interrupted'", [now()])?;
-        Ok(ids)
+        let paused: Vec<i64> = {
+            let mut st = self.conn.prepare("SELECT id FROM job WHERE state = 'paused' ORDER BY id")?;
+            st.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?
+        };
+        for id in &paused {
+            ledger.append(Kind::Note, json!({"event": "job_resumed", "job": id, "was": "waiting for a session"}))?;
+        }
+        self.conn.execute(
+            "UPDATE job SET state = 'queued', updated = ?1 WHERE state IN ('interrupted', 'paused')",
+            [now()],
+        )?;
+        Ok(ids.into_iter().chain(paused).collect())
     }
 
     fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Job> {
@@ -257,6 +272,8 @@ pub async fn work(
     stop: &AtomicBool,
 ) -> Result<usize, CampaignError> {
     let mut ran = 0;
+    // Principals whose session is dead in this pass: their jobs wait, everyone else's go on (PLAN §0c).
+    let mut dead: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     while max.is_none_or(|m| ran < m) && !stop.load(Ordering::SeqCst) {
         let Some(job) = queue.claim()? else { break };
         let load = |p: &Path| -> Result<TestFile, String> {
@@ -273,6 +290,17 @@ pub async fn work(
                 continue;
             }
         };
+        let binds = |t: &TestFile| -> Vec<String> {
+            t.params
+                .values()
+                .filter(|p| p.ty == vf_core::dsl::ParamType::Principal)
+                .filter_map(|p| p.value.as_ref().and_then(|v| v.as_str()).map(String::from))
+                .collect()
+        };
+        if let Some(p) = binds(&test).into_iter().find(|p| dead.contains(p)) {
+            queue.finish(job.id, JobState::Paused, None, Some(&format!("waiting for a session for {p}")))?;
+            continue;
+        }
         // The queue picks jobs oldest first: this job and the queued ones are the options, chosen with certainty.
         let remaining: Vec<String> = queue
             .jobs()?
@@ -288,10 +316,16 @@ pub async fn work(
             lab_intent: job.spec.lab_intent,
         };
         match exec.run(&test, &subs, &mut cfg).await {
-            Ok(report) => {
-                let s = vf_exec::suite::summarize(&report);
-                queue.finish(job.id, JobState::Done, Some(&summary_json(&s)), None)?;
-            }
+            Ok(report) => match (exec.session_failure(), &report) {
+                (Some(p), vf_exec::RunReport::Stopped { reason }) => {
+                    dead.insert(p.to_string());
+                    queue.finish(job.id, JobState::Paused, None, Some(reason))?;
+                }
+                _ => {
+                    let s = vf_exec::suite::summarize(&report);
+                    queue.finish(job.id, JobState::Done, Some(&summary_json(&s)), None)?;
+                }
+            },
             Err(e) => queue.finish(job.id, JobState::Failed, None, Some(&e.to_string()))?,
         }
         ran += 1;

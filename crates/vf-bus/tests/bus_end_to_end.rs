@@ -73,7 +73,8 @@ struct Setup {
 }
 
 fn setup(port: u16, tag: &str) -> Setup {
-    let scope = ScopeFile::load(&SCOPE.replace("8081", &port.to_string())).unwrap();
+    let scope =
+        ScopeFile::load(&SCOPE.replace(", login = \"password\"", "").replace("8081", &port.to_string())).unwrap();
     let vault_text: String = ["A_owner", "A_member", "B_member"]
         .iter()
         .map(|p| format!("[credential.\"vf://twinlab-vuln/{p}\"]\nbearer = \"lab-{p}\"\n"))

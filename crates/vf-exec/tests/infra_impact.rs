@@ -43,8 +43,12 @@ async fn lab(tag: &str) -> Lab {
 async fn run(lab: &Lab, test: &TestFile) -> RunReport {
     let mut vault = String::from("format = \"vf.vault/1\"\n");
     for p in &lab.scope.principal {
-        if let Some(r) = &p.auth.vault_ref {
-            vault.push_str(&format!("[credential.\"{r}\"]\nbearer = \"lab-{}\"\n", p.name));
+        match (&p.auth.vault_ref, &p.auth.login) {
+            (Some(r), Some(_)) => {
+                vault.push_str(&format!("[credential.\"{r}\"]\nusername = \"{0}\"\npassword = \"pw-{0}\"\n", p.name))
+            }
+            (Some(r), None) => vault.push_str(&format!("[credential.\"{r}\"]\nbearer = \"lab-{}\"\n", p.name)),
+            _ => {}
         }
     }
     let mut kernel = Kernel::new(lab.scope.clone());

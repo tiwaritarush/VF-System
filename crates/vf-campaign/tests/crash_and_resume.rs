@@ -39,7 +39,9 @@ async fn finished_jobs_survive_a_crash_and_interrupted_ones_wait_for_resume() {
     let infra = vf_infra::Infra::start(scope.infrastructure.as_ref().unwrap()).await.unwrap();
     let mut vault = String::from("format = \"vf.vault/1\"\n");
     for p in &scope.principal {
-        if let Some(r) = &p.auth.vault_ref {
+        if let (Some(r), Some(_)) = (&p.auth.vault_ref, &p.auth.login) {
+            vault.push_str(&format!("[credential.\"{r}\"]\nusername = \"{0}\"\npassword = \"pw-{0}\"\n", p.name));
+        } else if let Some(r) = &p.auth.vault_ref {
             let t = if p.name == "A_key_by_owner" {
                 "vfk_seed_a_owner_minted_member".into()
             } else {

@@ -90,7 +90,8 @@ name = "B_member"
 tenant = "B"
 role = "member"
 attacker_roles = ["other_tenant"]
-auth = { kind = "bearer", vault_ref = "vf://twinlab-vuln/B_member" }
+# Logs in with a password every clean session (Session Keeper), instead of a fixed token.
+auth = { kind = "bearer", vault_ref = "vf://twinlab-vuln/B_member", login = "password" }
 lineage = { created_by = "self_signup", authority = "member" }
 attributes = { username = "B_member" }
 
@@ -166,6 +167,18 @@ id = "auth"
 resource = "session"
 kind = "other"
 base = "http://127.0.0.1:8081/auth"
+
+# Session Keeper: how a principal with auth.login logs in. The vault holds its username and password (lab
+# passwords are pw-<name>); B_owner's login asks for a second factor, which a person supplies.
+[[login]]
+id = "password"
+door = "auth"
+method = "POST"
+path = "/login"
+json = { username = "{login.username}", password = "{login.password}" }
+token = "$.token"
+expires_in = "$.expires_in"
+mfa = { challenge = "$.mfa_challenge", path = "/login/mfa", json = { challenge = "{login.challenge}", code = "{login.code}" } }
 
 # vf's own listener (the Infrastructure Kit): callbacks, and the stand-in for the owner's webhook endpoint.
 # Not the target: credentials are never sent there.

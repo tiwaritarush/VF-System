@@ -24,7 +24,8 @@ async fn serve(app: axum::Router) -> u16 {
 #[tokio::test]
 async fn browser_through_the_proxy() {
     let twin = serve(twinlab::router(twinlab::Variant::Vulnerable)).await;
-    let scope = ScopeFile::load(&SCOPE.replace("8081", &twin.to_string())).unwrap();
+    let scope =
+        ScopeFile::load(&SCOPE.replace(", login = \"password\"", "").replace("8081", &twin.to_string())).unwrap();
     let vault_src = "format = \"vf.vault/1\"\n[credential.\"vf://twinlab-vuln/A_member\"]\nbearer = \"lab-A_member\"\n";
     let vault: Arc<dyn Vault> = Arc::new(FileVault::parse(vault_src).unwrap());
     let mut kernel = Kernel::new(scope.clone());

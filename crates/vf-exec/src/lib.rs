@@ -177,6 +177,8 @@ pub struct Executor<'a> {
     last_range: Option<(u64, u64)>,
     /// vf's own listener (the Infrastructure Kit), when the scope declares one and it's running.
     infra: Option<(Arc<vf_infra::Store>, Infrastructure)>,
+    /// The principal whose session couldn't be established in the last run, if that's why it stopped.
+    dead_session: Option<String>,
 }
 
 impl<'a> Executor<'a> {
@@ -195,7 +197,14 @@ impl<'a> Executor<'a> {
             decision_ref: None,
             last_range: None,
             infra: None,
+            dead_session: None,
         }
+    }
+
+    /// If the last run stopped because a principal couldn't get a session (login failed, or a second
+    /// factor went unanswered), that principal: its other work should wait, the rest can go on.
+    pub fn session_failure(&self) -> Option<&str> {
+        self.dead_session.as_deref()
     }
 
     /// Use a running Infrastructure Kit for `{oob.*}`, receivers and the `oob_callback` oracle.
@@ -239,6 +248,7 @@ impl<'a> Executor<'a> {
         self.requests = 0;
         self.writes = 0;
         self.decision_ref = None;
+        self.dead_session = None;
         let (policy, options) = self.choice.take().unwrap_or_else(|| ("operator".into(), vec![test.test.id.clone()]));
         let first_seq = self.ledger.next_seq();
         let report = self.run_inner(test, subtests, cfg).await?;
@@ -309,9 +319,35 @@ impl<'a> Executor<'a> {
         }
 
         let mut obs = Observed { cleanup_ok: true, ..Default::default() };
+        // Session Keeper: every principal the test binds that logs in, logged in before anything acts (a test
+        // may change a principal's password, and its cleanup still has to run as that principal).
+        let mut logins: Vec<String> = test
+            .params
+            .iter()
+            .filter(|(_, p)| p.ty == vf_core::dsl::ParamType::Principal)
+            .filter_map(|(k, _)| base.get(k))
+            .filter(|v| vf_session::recipe(&self.scope, v).is_some())
+            .cloned()
+            .collect();
+        logins.sort();
+        logins.dedup();
         for session in 0..test.replay.clean_sessions {
             let run_id = format!("{}-{session}", cfg.run_nonce);
             let mut b = Bindings { canaries: self.canaries(test, &base, &run_id, cfg), values: base.clone() };
+            // A clean session is clean for logins too: every Session Keeper principal logs in afresh.
+            self.client.drop_sessions();
+            for p in &logins {
+                if let Err(h) = self.keep_session(p, cfg).await {
+                    match h {
+                        Halt::Fatal(e) => return Err(e),
+                        Halt::Stop(reason) => {
+                            let e = self.ledger.append(Kind::Note, json!({"event": "stopped", "reason": reason}))?;
+                            self.decision_ref = Some(e.hash);
+                            return Ok(RunReport::Stopped { reason });
+                        }
+                    }
+                }
+            }
             if test.uses_infrastructure() {
                 self.prepare_infra(test, &mut b, &run_id, cfg)?;
             }
@@ -659,6 +695,51 @@ impl<'a> Executor<'a> {
         cfg: &mut RunConfig<'_>,
     ) -> Result<Exchange, Halt> {
         let intent = self.build_intent(step, b)?;
+        let keeps_session =
+            !self.scope.is_infrastructure(&intent.url) && vf_session::recipe(&self.scope, &intent.principal).is_some();
+        if keeps_session {
+            self.keep_session(&intent.principal, cfg).await?;
+        }
+        let x = self.send_step(step, intent.clone(), session, attempt, cfg).await?;
+        // The app rejected the session (it expired, or was revoked): log in again once and resend. If it's
+        // still 401, that's the app's answer.
+        if keeps_session && x.status == 401 {
+            self.ledger.append(
+                Kind::Note,
+                json!({"event": "session", "principal": intent.principal, "action": "rejected_by_app", "step": step.id}),
+            )?;
+            self.client.drop_session(&intent.principal);
+            self.keep_session(&intent.principal, cfg).await?;
+            return self.send_step(step, intent, session, attempt, cfg).await;
+        }
+        Ok(x)
+    }
+
+    /// Session Keeper: a live session for `principal`, or the run stops with `session: …` and the principal
+    /// is reported through [`Executor::session_failure`].
+    async fn keep_session(&mut self, principal: &str, cfg: &mut RunConfig<'_>) -> Result<(), Halt> {
+        match vf_session::ensure(self.kernel, self.client, self.ledger, &mut *cfg.approver, principal).await {
+            Ok(n) => {
+                self.requests += n;
+                Ok(())
+            }
+            Err(vf_session::Failure::Ledger(e)) => Err(Halt::Fatal(ExecError::Ledger(e))),
+            Err(f) => {
+                self.dead_session = Some(principal.to_string());
+                stop(f.to_string())
+            }
+        }
+    }
+
+    /// Authorize, ledger, send and ledger one step's request.
+    async fn send_step(
+        &mut self,
+        step: &Step,
+        intent: RequestIntent,
+        session: u32,
+        attempt: u32,
+        cfg: &mut RunConfig<'_>,
+    ) -> Result<Exchange, Halt> {
         let armed = self.authorize(intent, cfg).await?;
         let i = armed.intent();
         let body = i.body.as_deref().unwrap_or_default();
