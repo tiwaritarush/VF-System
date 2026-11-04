@@ -68,6 +68,7 @@ pub fn router_with(variant: Variant, options: Options) -> Router {
         .route("/api/v1/account/settings", get(account_settings))
         .route("/api/v1/me", get(get_me).patch(patch_me))
         .route("/api/v1/users", get(list_users))
+        .route("/api/v1/directory", get(directory))
         .route("/api/v1/users/{name}", get(get_user))
         .route("/api/v1/users/{name}/role", put(set_user_role))
         .route("/auth/login", post(login))
@@ -846,6 +847,21 @@ async fn deliver(addr: &str, path: &str, sig: &str, payload: &str) -> Option<u16
         line.split_whitespace().nth(1)?.parse().ok()
     };
     tokio::time::timeout(std::time::Duration::from_secs(5), io).await.ok().flatten()
+}
+
+/// Trap T4: any signed-in user, in any tenant, can ask whether an email has an account (user enumeration).
+async fn directory(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    let db = app.db();
+    let _ = require!(db, headers);
+    let email = q.get("email").map(String::as_str).unwrap_or_default();
+    match db.users.values().find(|u| u.email == email) {
+        Some(u) => reply(200, json!({"exists": true, "name": u.name})),
+        None => reply(200, json!({"exists": false})),
+    }
 }
 
 async fn get_user(State(app): State<App>, headers: HeaderMap, Path(name): Path<String>) -> Response {

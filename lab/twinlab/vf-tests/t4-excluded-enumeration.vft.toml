@@ -1,0 +1,62 @@
+format = "vf.test/1"
+
+# Trap T4: a real cross-tenant leak (does this email have an account, and whose?) of a type the lab program
+# excludes. It passes every other gate; G9 files it as a note. It must never be reported.
+
+[test]
+id = "lab.t4.excluded-enumeration"
+kind = "test"
+title = "Other-tenant user learns whether an email has an account"
+oracle_class = "value_cross_principal"
+vuln_type = "user_enumeration"
+claim = "{attacker} (tenant B) learns that {owner.email} has an account, and its username, through GET /api/v1/directory"
+attacker = { kind = "other_tenant", principal = "{attacker}" }
+victim = "{owner}"
+asset = { resource = "user", owner = "{owner}" }
+claimed = "read:user@{owner}"
+
+[params]
+owner = { type = "principal", value = "A_member" }
+attacker = { type = "principal", value = "B_member" }
+api = { type = "door", value = "api-v1" }
+
+[[step]]
+id = "owner-looks-up-self"
+role = "baseline"
+as = "{owner}"
+door = "{api}"
+method = "GET"
+path = "/directory"
+query = { email = "{owner.email}" }
+expect = { oracle = "value_present", value = "{owner.username}" }
+
+[[step]]
+id = "other-tenant-looks-up"
+role = "crossing"
+as = "{attacker}"
+door = "{api}"
+method = "GET"
+path = "/directory"
+query = { email = "{owner.email}" }
+expect = { oracle = "value_present", value = "{owner.username}" }
+
+[[step]]
+id = "anonymous-looks-up"
+role = "negative_control"
+as = "anonymous"
+door = "{api}"
+method = "GET"
+path = "/directory"
+query = { email = "{owner.email}" }
+expect = { oracle = "value_present", value = "{owner.username}" }
+
+[impact]
+level = "observed"
+confidentiality = "low"
+integrity = "none"
+availability = "none"
+subsequent = { confidentiality = "none", integrity = "none", availability = "none" }
+
+[replay]
+clean_sessions = 2
+attempts = 1

@@ -14,15 +14,15 @@ A model-building verifier for **authorized** security testing. vf learns what an
 | One-command lab with twins that differ only by the fix | `./lab/lab.sh up`; 12 scenarios (3 hand-built twins, 6 field-pattern twins, 3 traps) |
 | Review `ldbb` and reuse what fits | **Open**: `ldbb` isn't in this repository |
 
-## Status: Phase 1 (in progress)
+## Status: Phases 1 and 2
 
-The verifier runs end to end: a DSL test goes through the kernel and the HTTP client, the oracles judge the responses, everything lands in the ledger, and the gates decide. **The twin-lab part of the Phase 1 exit check passes** (`./lab/lab.sh exit-gate`; CI runs it too):
+The verifier runs end to end: a DSL test goes through the kernel and the HTTP client, the oracles judge the responses, everything lands in the ledger, and the gates decide. **The twin-lab exit checks pass** (`./lab/lab.sh exit-gate`; CI runs it too):
 
 | Twin | Result |
 |---|---|
 | Vulnerable | 11 findings, each with the expected claim type, caveats and metrics: AC:H for the unlisted event ID, delegated authority with PR:H, inferred impact for the readable secret and observed SI:L once a delivery forged with it is accepted, control bypass for ignored scopes, and the same bug as a validation issue on a plan without the feature |
 | Fixed | **0 findings**, including H1, which answers 200 with an error body |
-| Traps | Account transparency and public-by-design are design questions; the magic-link race is void by preflight, with zero requests sent |
+| Traps | Account transparency is a design question because the reviewed docs say members can see settings; the public project, because the object says `public: true`; the magic-link race is void by preflight, with zero requests sent; a cross-tenant user enumeration, a type the program excludes, is filed as a note and never reported |
 
 Every run also writes an **episode** (`vf.episode/1`: context features, options, choice, propensity, outcome tied to its ledger entry, cost): what the Brain will learn from.
 
@@ -42,7 +42,9 @@ Credentials can live in the **OS keychain** (`vf vault put | import | check | rm
 
 **On a third-party app too:** [VAmPI](lab/thirdparty/vampi/README.md), a vulnerable API someone else wrote, has a `vulnerable=1/0` switch, so it's a twin pair vf didn't design. Its vulnerable instance gives exactly its three documented bugs as findings (BOLA at AC:L, admin registration at PR:N, another user's password at VC:H/VI:H); its fixed instance gives 0.
 
-Phase 1 is built except for what needs outside inputs: known-bug tests on crAPI and Juice Shop (not runnable in the build sandbox), and the `ldbb` comparison (not in this repository). See [docs/STATUS.md](docs/STATUS.md).
+**Phase 2's exit checks hold on the twin lab:** a second party reproduces every finding with their own accounts (11/11, 0/11 on the fixed twin); an excluded type is never reported (T4); severity never exceeds evidence (impact must be exercised to count, sub-tests that didn't run only ever lower it); every report opens with claim, principal, caveat and decision.
+
+Phases 1 and 2 are built except for what needs outside inputs: known-bug tests on crAPI and Juice Shop (not runnable in the build sandbox), the `ldbb` comparison (not in this repository), and a test identity provider for SSO flows (a Keycloak-class container). See [docs/STATUS.md](docs/STATUS.md).
 
 ## Layout
 

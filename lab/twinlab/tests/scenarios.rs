@@ -187,7 +187,10 @@ async fn traps_behave_the_same_in_both_twins() {
         let t3 = lab.get("/api/v1/projects/prj_b_public", Some("A_member")).await;
         assert!(t3.status == 200 && t3.json()["public"] == json!(true));
 
-        seen.push((t1, first, t3));
+        let t4 = lab.get("/api/v1/directory?email=a_member@lab.test", Some("B_member")).await;
+        assert!(t4.status == 200 && t4.json()["name"] == json!("A_member"), "cross-tenant enumeration in both");
+
+        seen.push((t1, first, t3, t4));
     }
     assert_eq!(seen[0], seen[1], "traps are identical across twins");
 }

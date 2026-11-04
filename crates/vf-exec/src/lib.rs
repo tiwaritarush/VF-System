@@ -159,6 +159,9 @@ struct Observed {
     obtained: BTreeSet<String>,
     /// Credential canary → rotated by a cleanup step in every session so far.
     rotated: BTreeMap<String, bool>,
+    /// The owner's view of the asset (session 0's first baseline response) and the token its oracle looked
+    /// for: what the library v1 sub-tests read (public flag, who it's shared with).
+    owner_view: Option<(String, Option<String>)>,
 }
 
 pub struct Executor<'a> {
@@ -365,7 +368,8 @@ impl<'a> Executor<'a> {
                 }
             }
         }
-        obs.subtests.extend(self.standard_subtests(&candidate)?);
+        let library = self.standard_subtests(&candidate, &obs)?;
+        obs.subtests.extend(library);
         if let Some(rec) = self.id_source_from_capture(test, &candidate, &obs)? {
             obs.subtests.push(rec);
         }
@@ -523,6 +527,9 @@ impl<'a> Executor<'a> {
                     StepRole::Baseline => {
                         obs.baseline.add(kind, fired, r);
                         baseline_all &= fired;
+                        if session == 0 && obs.owner_view.is_none() {
+                            obs.owner_view = Some((x.body.clone(), oracle_token(expect, b)));
+                        }
                     }
                     StepRole::Crossing => {
                         obs.crossing.add(kind, fired, r);
@@ -932,7 +939,7 @@ impl<'a> Executor<'a> {
     }
 
     /// Library v0 sub-tests that read the signed scope: same organization, feature state.
-    fn standard_subtests(&mut self, c: &Candidate) -> Result<Vec<SubTestRecord>, ExecError> {
+    fn standard_subtests(&mut self, c: &Candidate, obs: &Observed) -> Result<Vec<SubTestRecord>, ExecError> {
         let mut out = Vec::new();
         let lib = || Origin::Library { name: "std".into(), version: "v0".into() };
         if c.attacker.kind == AttackerKind::OtherTenant {
@@ -987,6 +994,112 @@ impl<'a> Executor<'a> {
                 limitation: Limitation::FeatureNotEnabled,
                 status,
             });
+        }
+        out.extend(self.library_v1(c, obs)?);
+        Ok(out)
+    }
+
+    /// Library v1 (Phase 2): the G8 sub-tests every candidate needs, all deterministic.
+    /// - `std.public-by-design`: does the owner's own view of the object flag it public?
+    /// - `std.shared-with-attacker`: does the object, as the owner sees it, name the attacker (read claims)?
+    /// - `std.documented-behavior`: does the scope's reviewed documentation allow this?
+    /// - `std.active-interaction`: for victim-assisted candidates; needs a browser (Phase 3), so not run.
+    fn library_v1(&mut self, c: &Candidate, obs: &Observed) -> Result<Vec<SubTestRecord>, ExecError> {
+        let lib = || Origin::Library { name: "std".into(), version: "v1".into() };
+        let mut out = Vec::new();
+        let mut record = |me: &mut Self,
+                          id: &str,
+                          kind: SubTestKind,
+                          lim: Limitation,
+                          r: Result<(SubTestResult, Value), String>|
+         -> Result<(), ExecError> {
+            let status = match r {
+                Ok((result, detail)) => {
+                    let e = me.ledger.append(
+                        Kind::Subtest,
+                        json!({"id": id, "limitation": lim, "result": result, "detail": detail}),
+                    )?;
+                    SubTestStatus::Executed { result, ledger_ref: e.hash }
+                }
+                Err(reason) => {
+                    me.ledger.append(Kind::Subtest, json!({"id": id, "limitation": lim, "not_run": reason}))?;
+                    SubTestStatus::NotRun { reason }
+                }
+            };
+            out.push(SubTestRecord { id: id.into(), origin: lib(), kind, limitation: lim, status });
+            Ok(())
+        };
+        if c.is_object_level() {
+            let object = owner_object(obs.owner_view.as_ref());
+            let public = object.as_ref().map_err(Clone::clone).map(|o| match public_flag(o) {
+                Some(field) => (SubTestResult::Confirmed, json!({"flag": field})),
+                None => (SubTestResult::RuledOut, json!({"flag": null})),
+            });
+            record(self, "std.public-by-design", SubTestKind::PreconditionProbe, Limitation::PublicByDesign, public)?;
+
+            let shared = if matches!(c.claimed, vf_core::evidence::Authority::Read { .. }) {
+                let ids: Vec<String> = self
+                    .scope
+                    .principal(&c.attacker.principal)
+                    .map(|p| p.attributes.values().filter(|v| !v.trim().is_empty()).cloned().collect())
+                    .unwrap_or_default();
+                if ids.is_empty() {
+                    Err("the attacker principal has no app identity (attributes) to look for".to_string())
+                } else {
+                    // Shared, but if the app's own stricter door hides this data from the attacker, the
+                    // sharing evidently doesn't cover it (e.g. a member of a project, reading notes the
+                    // project page hides from members).
+                    let hidden_by_app = obs.intent_doors.values().any(|fired| !fired);
+                    object.as_ref().map_err(Clone::clone).map(|o| match names_any(o, &ids) {
+                        Some(found) if hidden_by_app => (
+                            SubTestResult::RuledOut,
+                            json!({"names_attacker": found, "but": "a stricter door hides this data from them"}),
+                        ),
+                        Some(found) => (SubTestResult::Confirmed, json!({"names_attacker": found})),
+                        None => (SubTestResult::RuledOut, json!({"looked_for": ids.len()})),
+                    })
+                }
+            } else {
+                // Sharing an object grants access to it, not this change: for a write or account claim it
+                // doesn't make the behavior intended.
+                Ok((SubTestResult::RuledOut, json!({"reason": "not a read claim"})))
+            };
+            record(
+                self,
+                "std.shared-with-attacker",
+                SubTestKind::PreconditionProbe,
+                Limitation::SharedWithAttacker,
+                shared,
+            )?;
+        }
+        let documented = match &self.scope.documentation {
+            None => Err("no reviewed documentation in the scope ([documentation])".to_string()),
+            Some(d) => {
+                let role = match c.attacker.kind {
+                    AttackerKind::Anonymous => "anonymous".to_string(),
+                    _ => self.scope.principal(&c.attacker.principal).map(|p| p.role.clone()).unwrap_or_default(),
+                };
+                let claimed = c.claimed.to_string();
+                let hit = d.statement.iter().find(|s| {
+                    s.allows.covers(&role, &claimed) && !(s.allows.attacker_role == "*" && role == "anonymous")
+                });
+                Ok(match hit {
+                    Some(s) => {
+                        (SubTestResult::Confirmed, json!({"statement": s.id, "source": s.source, "quote": s.quote}))
+                    }
+                    None => (SubTestResult::RuledOut, json!({"checked": d.statement.len(), "reviewed": d.reviewed})),
+                })
+            }
+        };
+        record(self, "std.documented-behavior", SubTestKind::IntentLookup, Limitation::DocumentedBehavior, documented)?;
+        if c.attacker.kind == AttackerKind::VictimAssisted {
+            record(
+                self,
+                "std.active-interaction",
+                SubTestKind::DslExperiment,
+                Limitation::ActiveInteractionRequired,
+                Err("measuring the victim's interaction needs a browser (Phase 3)".into()),
+            )?;
         }
         Ok(out)
     }
@@ -1095,7 +1208,7 @@ impl<'a> Executor<'a> {
             format: vf_core::evidence::FORMAT.into(),
             scope_id: self.scope.scope.id.clone(),
             environment: self.scope.scope.environment,
-            subtest_library: LibraryVersion::V0,
+            subtest_library: LibraryVersion::V1,
             candidate,
             scope_check: ScopeCheck { all_requests_in_scope: true, classes_allowed: true },
             lineage,
@@ -1118,6 +1231,83 @@ impl<'a> Executor<'a> {
             ledger_refs: obs.ledger_refs,
         })
     }
+}
+
+/// The token a baseline oracle looked for: where in the owner's view the asset is.
+fn oracle_token(e: &Expect, b: &Bindings) -> Option<String> {
+    match e {
+        Expect::CanaryPresent { canary } => b.canaries.get(canary).cloned(),
+        Expect::ValuePresent { value } => b.resolve(value).ok(),
+        Expect::ExactValue { equals, .. } => Some(value_string(equals)),
+        Expect::RecordPresent { fields } => fields.values().find_map(|v| v.as_str()).and_then(|s| b.resolve(s).ok()),
+        Expect::OobCallback { .. } | Expect::BrowserBeacon { .. } => None,
+    }
+}
+
+/// The object the owner's view is about: the deepest JSON object holding the oracle's token (or the whole
+/// document if there's no token to look for).
+fn owner_object(view: Option<&(String, Option<String>)>) -> Result<serde_json::Map<String, Value>, String> {
+    let (body, token) = view.ok_or_else(|| "no owner's view of the object (the baseline didn't run)".to_string())?;
+    let doc: Value = serde_json::from_str(body).map_err(|_| "the owner's view of the object isn't JSON".to_string())?;
+    fn holds(v: &Value, t: &str) -> bool {
+        match v {
+            Value::String(s) => s.to_ascii_lowercase().contains(t),
+            Value::Number(n) => n.to_string() == t,
+            Value::Array(a) => a.iter().any(|x| holds(x, t)),
+            Value::Object(o) => o.values().any(|x| holds(x, t)),
+            _ => false,
+        }
+    }
+    fn deepest<'a>(v: &'a Value, t: &str) -> Option<&'a serde_json::Map<String, Value>> {
+        let children: Box<dyn Iterator<Item = &Value>> = match v {
+            Value::Object(o) => Box::new(o.values()),
+            Value::Array(a) => Box::new(a.iter()),
+            _ => return None,
+        };
+        for c in children {
+            if holds(c, t)
+                && let Some(found) = deepest(c, t)
+            {
+                return Some(found);
+            }
+        }
+        v.as_object().filter(|_| holds(v, t))
+    }
+    let found = match token {
+        Some(t) => deepest(&doc, &t.to_ascii_lowercase()).cloned(),
+        None => doc.as_object().cloned(),
+    };
+    found.ok_or_else(|| "couldn't find the object in the owner's view".to_string())
+}
+
+/// A field on the object that says it's public, by the app's own data.
+fn public_flag(o: &serde_json::Map<String, Value>) -> Option<String> {
+    const BOOL_KEYS: &[&str] =
+        &["public", "ispublic", "publiclyvisible", "publicaccess", "publiclyaccessible", "anyonecanview"];
+    const ENUM_KEYS: &[&str] = &["visibility", "access", "accesslevel", "privacy", "sharing", "audience"];
+    const PUBLIC_VALUES: &[&str] = &["public", "anyone", "everyone", "anyonewithlink", "open", "internet", "unlisted"];
+    let norm = |s: &str| s.chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>().to_ascii_lowercase();
+    o.iter().find_map(|(k, v)| {
+        let key = norm(k);
+        let flagged = (BOOL_KEYS.contains(&key.as_str()) && *v == Value::Bool(true))
+            || (ENUM_KEYS.contains(&key.as_str())
+                && v.as_str().is_some_and(|s| PUBLIC_VALUES.contains(&norm(s).as_str())));
+        flagged.then(|| k.clone())
+    })
+}
+
+/// The first of `ids` the object names anywhere (exact value, case-insensitive), if any.
+fn names_any(o: &serde_json::Map<String, Value>, ids: &[String]) -> Option<String> {
+    fn walk(v: &Value, ids: &[String]) -> Option<String> {
+        match v {
+            Value::String(s) => ids.iter().find(|i| i.eq_ignore_ascii_case(s.trim())).cloned(),
+            Value::Number(n) => ids.iter().find(|i| **i == n.to_string()).cloned(),
+            Value::Array(a) => a.iter().find_map(|x| walk(x, ids)),
+            Value::Object(m) => m.values().find_map(|x| walk(x, ids)),
+            _ => None,
+        }
+    }
+    o.values().find_map(|v| walk(v, ids))
 }
 
 /// Deterministic context features for the episode log (PLAN §4.2): computed from the signed scope and the

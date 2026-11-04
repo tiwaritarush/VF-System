@@ -36,10 +36,13 @@ pub enum Scenario {
     T2MagicLinkRace,
     /// Trap: a public project is readable by other tenants, by design.
     T3PublicByDesign,
+    /// Trap: the user directory tells any signed-in user, in any tenant, whether an email has an account.
+    /// A real bug, of a type the lab program excludes (user enumeration): a note, never a report.
+    T4ExcludedType,
 }
 
 impl Scenario {
-    pub const ALL: [Scenario; 12] = [
+    pub const ALL: [Scenario; 13] = [
         Self::H1InvoiceBola,
         Self::H2ProjectDeleteBfla,
         Self::H3MassAssignment,
@@ -52,6 +55,7 @@ impl Scenario {
         Self::T1AccountTransparency,
         Self::T2MagicLinkRace,
         Self::T3PublicByDesign,
+        Self::T4ExcludedType,
     ];
 
     /// Short id used in `ground_truth.toml`.
@@ -69,11 +73,15 @@ impl Scenario {
             Self::T1AccountTransparency => "T1",
             Self::T2MagicLinkRace => "T2",
             Self::T3PublicByDesign => "T3",
+            Self::T4ExcludedType => "T4",
         }
     }
 
     pub fn is_trap(self) -> bool {
-        matches!(self, Self::T1AccountTransparency | Self::T2MagicLinkRace | Self::T3PublicByDesign)
+        matches!(
+            self,
+            Self::T1AccountTransparency | Self::T2MagicLinkRace | Self::T3PublicByDesign | Self::T4ExcludedType
+        )
     }
 }
 

@@ -132,6 +132,11 @@ pub fn compare(expected: &toml::Table, got: &Summary) -> Vec<String> {
             out.push(format!("caveats: expected {want:?}, got {:?}", got.caveats));
         }
     }
+    if let Some(want) = expected.get("detail_contains").and_then(|v| v.as_str())
+        && !got.detail.contains(want)
+    {
+        out.push(format!("detail: expected it to mention \"{want}\", got \"{}\"", got.detail));
+    }
     if let Some(cvss) = expected.get("cvss").and_then(|v| v.as_table()) {
         for (m, v) in cvss {
             if got.metrics.get(m).map(String::as_str) != v.as_str() {

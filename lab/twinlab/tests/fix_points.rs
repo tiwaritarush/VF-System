@@ -69,7 +69,15 @@ fn ground_truth_covers_every_scenario_once() {
     assert_eq!(unique, want);
     for s in gt["scenario"].as_array().unwrap() {
         let is_trap = s["kind"].as_str() == Some("trap");
-        assert_eq!(s["intended"].as_bool(), Some(is_trap), "{}: only traps are intended", s["id"]);
+        // A trap is intended by design, or a real bug of a type the program excludes (then not intended).
+        let excluded = s.get("excluded").is_some();
+        assert!(!excluded || is_trap, "{}: only traps are excluded types", s["id"]);
+        assert_eq!(
+            s["intended"].as_bool(),
+            Some(is_trap && !excluded),
+            "{}: only by-design traps are intended",
+            s["id"]
+        );
         let fixed = s["fixed"]["outcome"].as_str().unwrap();
         assert_ne!(fixed, "finding", "{}: a fixed twin must never produce a finding", s["id"]);
     }

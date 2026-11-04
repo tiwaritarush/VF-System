@@ -40,6 +40,52 @@ pub struct ScopeFile {
     /// Login recipes for the Session Keeper.
     #[serde(default)]
     pub login: Vec<LoginRecipe>,
+    /// The app's documentation as reviewed for this campaign: what the docs say is allowed. The
+    /// `documented_behavior` library sub-test looks a candidate up here (evidence spec §3).
+    pub documentation: Option<Documentation>,
+}
+
+/// Documentation the operator (or, from Phase 4, intent mining) reviewed, and the behaviors it allows.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Documentation {
+    /// The sources reviewed: URLs or document names. At least one.
+    pub reviewed: Vec<String>,
+    #[serde(default)]
+    pub statement: Vec<DocStatement>,
+}
+
+/// One documented behavior, quoted from a reviewed source.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DocStatement {
+    pub id: String,
+    /// One of `reviewed`.
+    pub source: String,
+    /// The documentation's own words.
+    pub quote: String,
+    pub allows: DocAllows,
+}
+
+/// Who the statement lets do what: a role from `[roles]` (or `"*"` for any signed-in principal) and a claim
+/// pattern `read:<resource>@*`, `write:<resource>@*` or `account:*`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DocAllows {
+    pub attacker_role: String,
+    pub claimed: String,
+}
+
+impl DocAllows {
+    /// Does this cover an attacker with `role` claiming `claimed` (an authority string)?
+    pub fn covers(&self, role: &str, claimed: &str) -> bool {
+        let role_ok = self.attacker_role == "*" || self.attacker_role == role;
+        let claim_ok = match self.claimed.strip_suffix('*') {
+            Some(prefix) => claimed.starts_with(prefix) && claimed.len() > prefix.len(),
+            None => self.claimed == claimed,
+        };
+        role_ok && claim_ok
+    }
 }
 
 /// The campaign's own infrastructure: where vf listens and the public URL targets reach it on.
@@ -417,6 +463,7 @@ impl ScopeFile {
         self.validate_doors(&mut is);
         self.validate_infrastructure(&mut is);
         self.validate_logins(&mut is);
+        self.validate_documentation(&mut is);
         is.into_result()
     }
 
@@ -590,6 +637,42 @@ impl ScopeFile {
                 (Ok(u), false) if self.is_in_scope(&u) => {}
                 (Ok(_), false) => is.push(format!("door[{n}].base"), "not in scope"),
                 (Err(e), _) => is.push(format!("door[{n}].base"), format!("invalid URL: {e}")),
+            }
+        }
+    }
+
+    fn validate_documentation(&self, is: &mut Issues) {
+        let Some(d) = &self.documentation else { return };
+        if d.reviewed.is_empty() {
+            is.push("documentation.reviewed", "name at least one reviewed source");
+        }
+        let mut ids = BTreeSet::new();
+        for (n, st) in d.statement.iter().enumerate() {
+            let at = |f: &str| format!("documentation.statement[{n}].{f}");
+            if !is_ident(&st.id, 1, 64, b"-", false) || !ids.insert(&st.id) {
+                is.push(at("id"), "must be a unique [a-z0-9-]{1,64}");
+            }
+            if !d.reviewed.contains(&st.source) {
+                is.push(at("source"), "must be one of documentation.reviewed");
+            }
+            if st.quote.trim().is_empty() {
+                is.push(at("quote"), "quote the documentation");
+            }
+            if st.allows.attacker_role != "*" && !self.known_role(&st.allows.attacker_role) {
+                is.push(
+                    at("allows.attacker_role"),
+                    format!("role \"{}\" is not in roles.order", st.allows.attacker_role),
+                );
+            }
+            let c = &st.allows.claimed;
+            let ok = c == "account:*"
+                || ["read:", "write:"].iter().any(|k| {
+                    c.strip_prefix(k)
+                        .and_then(|r| r.strip_suffix("@*"))
+                        .is_some_and(|r| is_ident(r, 1, 64, b"_-", false))
+                });
+            if !ok {
+                is.push(at("allows.claimed"), "must be read:<resource>@*, write:<resource>@* or account:*");
             }
         }
     }

@@ -23,6 +23,8 @@ note = "lab control endpoints (reset, mailbox) are not test surface"
 
 [policy]
 allow_classes = ["C0", "C1", "C2"]
+# The lab program's own exclusions, on top of the built-in ones (trap T4).
+excluded_types = ["user_enumeration"]
 
 [limits]
 requests_per_second = 50
@@ -65,7 +67,7 @@ role = "member"
 attacker_roles = ["low_privilege_member", "victim"]
 auth = { kind = "bearer", vault_ref = "vf://twinlab-vuln/A_member" }
 lineage = { created_by = "self_signup", authority = "member" }
-attributes = { username = "A_member" }
+attributes = { username = "A_member", email = "a_member@lab.test" }
 
 [[principal]]
 name = "A_member2"
@@ -191,3 +193,14 @@ id = "oob"
 resource = "listener"
 kind = "infrastructure"
 base = "http://127.0.0.1:9911"
+
+# What the app's own documentation says is allowed (reviewed for this campaign). The documented_behavior
+# sub-test looks every candidate up here; a match makes it a design question, quoting the docs.
+[documentation]
+reviewed = ["http://127.0.0.1:8081/docs/roles"]
+
+[[documentation.statement]]
+id = "members-see-account-settings"
+source = "http://127.0.0.1:8081/docs/roles"
+quote = "Members can view account settings (billing contact, SSO status, retention) so they know who to contact."
+allows = { attacker_role = "member", claimed = "read:settings@*" }

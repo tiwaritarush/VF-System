@@ -52,6 +52,7 @@ role = "owner"
 attacker_roles = ["victim"]
 auth = { kind = "bearer", vault_ref = "vf://twinlab-vuln/A_owner" }
 lineage = { created_by = "self_signup", authority = "owner" }
+attributes = { username = "A_owner" }
 
 [[principal]]
 name = "A_member"
@@ -61,6 +62,7 @@ attacker_roles = ["low_privilege_member", "victim"]
 auth = { kind = "bearer", vault_ref = "vf://twinlab-vuln/A_member" }
 # Invited by A_owner, but the login credential is the member's own.
 lineage = { created_by = "self_signup", authority = "member" }
+attributes = { username = "A_member" }
 
 [[principal]]
 name = "B_member"
@@ -69,6 +71,7 @@ role = "member"
 attacker_roles = ["other_tenant"]
 auth = { kind = "bearer", vault_ref = "vf://twinlab-vuln/B_member" }
 lineage = { created_by = "self_signup", authority = "member" }
+attributes = { username = "B_member" }
 
 # An API key minted by A_owner at member level: the delegated-token twin (F5).
 [[principal]]
@@ -78,6 +81,7 @@ role = "member"
 attacker_roles = ["low_privilege_member"]
 auth = { kind = "bearer", vault_ref = "vf://twinlab-vuln/A_key_by_owner" }
 lineage = { created_by = "principal:A_owner", authority = "owner" }
+attributes = { username = "A_owner" }
 
 [[account]]
 tenant = "A"
@@ -114,3 +118,14 @@ id = "pay-portal"
 resource = "invoice"
 kind = "other"
 base = "http://127.0.0.1:8081/pay"
+
+# What the app's own documentation says is allowed (reviewed for this campaign). The documented_behavior
+# sub-test looks every candidate up here; a match makes it a design question, quoting the docs.
+[documentation]
+reviewed = ["http://127.0.0.1:8081/docs/roles"]
+
+[[documentation.statement]]
+id = "members-see-account-settings"
+source = "http://127.0.0.1:8081/docs/roles"
+quote = "Members can view account settings (billing contact, SSO status, retention) so they know who to contact."
+allows = { attacker_role = "member", claimed = "read:settings@*" }

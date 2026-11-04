@@ -90,3 +90,8 @@ method = "POST"
 path = "/users/v1/login"
 json = { username = "{login.username}", password = "{login.password}" }
 token = "$.auth_token"
+
+# VAmPI's documentation is its OpenAPI spec (openapi_specs/openapi3.yml at the pinned commit): reviewed,
+# and it allows none of the behaviors the tests claim.
+[documentation]
+reviewed = ["VAmPI openapi_specs/openapi3.yml @ f16052d"]

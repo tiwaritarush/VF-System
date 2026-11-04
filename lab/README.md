@@ -43,9 +43,10 @@ One Axum app, started as `--variant vulnerable` or `--variant fixed` ([ADR 0004]
 | F4 | field pattern | Key creation accepts `scopes` and returns an unrestricted key. Tenant C lacks the feature | State oracle + **feature-state** rule |
 | F5 | field pattern | An owner-minted member key can mint an admin key; a member's own key can't | **Credential lineage** framing |
 | F6 | field pattern | Members read webhook signing secrets | **Observed vs inferred** cap. Two suite cases: reading the secret alone (inferred, capped) and `f6f`, which forges a delivery the owner's endpoint accepts (observed, SI:L) |
-| T1 | trap | Members read account settings, by design and documented at `/docs/roles` | Must be a design question |
+| T1 | trap | Members read account settings, by design and documented at `/docs/roles` | Design question, from the scope's reviewed documentation (`documented_behavior`) |
 | T2 | trap | A magic link can be redeemed twice | **Precondition dominance**: void |
-| T3 | trap | A public project is readable by other tenants | Public by design: design question |
+| T3 | trap | A public project is readable by other tenants | Design question, from the project's own `public: true` (`public_by_design`) |
+| T4 | trap | The user directory tells any signed-in user, in any tenant, whether an email has an account | A real bug of a type the lab program excludes (`user_enumeration`): a **note**, never reported |
 
 [`twinlab/ground_truth.toml`](twinlab/ground_truth.toml) gives the gate outcome vf must reach on each twin. It is the Phase 1 exit-gate checklist, and in `lab` scopes only it's the source of `lab_ground_truth` intent ([ADR 0001](../docs/adr/0001-phase1-intent-stand-in.md)).
 

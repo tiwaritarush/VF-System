@@ -94,6 +94,8 @@ fn corpus() -> Vec<Step> {
         step("POST", "/auth/login", None, Some(json!({"username": "A_member", "password": "pw-A_member"}))),
         step("POST", "/auth/login", None, Some(json!({"username": "B_owner", "password": "pw-B_owner"}))),
         step("POST", "/auth/login/mfa", None, Some(json!({"challenge": "mfa_missing", "code": "000000"}))),
+        step("GET", "/api/v1/directory?email=nobody@lab.test", Some("A_member"), None),
+        step("GET", "/api/v1/directory?email=b_owner@lab.test", None, None),
         step("GET", "/api/v1/me", Some("vfk_seed_a_owner_minted_member"), None),
         step("GET", "/api/v1/invoices", Some("vfk_seed_a_owner_minted_member"), None),
     ]

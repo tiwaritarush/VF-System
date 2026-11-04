@@ -126,6 +126,29 @@ mfa = { challenge = "$.mfa_challenge", path = "/login/mfa", json = { challenge =
 | `token` / `cookie` | Exactly one: the JSON path of a bearer token, or the `Set-Cookie` name of a session cookie |
 | `mfa` | Optional second factor: if the first response has `challenge`, a person supplies the code (`{login.code}`); vf never answers it |
 
+### `[documentation]`
+
+What the app's documentation allows, as reviewed for this campaign. The `documented_behavior` library sub-test looks every candidate up here ([ADR 0005](../adr/0005-library-v1-subtests.md)). Without this section that sub-test doesn't run, and G8 holds every finding as a lead: declare the review even if the docs allow nothing.
+
+```toml
+[documentation]
+reviewed = ["https://docs.example.com/roles"]
+
+[[documentation.statement]]
+id = "members-see-account-settings"
+source = "https://docs.example.com/roles"
+quote = "Members can view account settings (billing contact, SSO status, retention)."
+allows = { attacker_role = "member", claimed = "read:settings@*" }
+```
+
+| Field | Rule |
+|---|---|
+| `reviewed` | At least one source |
+| `statement.source` | One of `reviewed` |
+| `statement.quote` | The documentation's own words |
+| `statement.allows.attacker_role` | A role from `[roles]`, or `"*"` for any signed-in principal |
+| `statement.allows.claimed` | `read:<resource>@*`, `write:<resource>@*` or `account:*` |
+
 ### `[[account]]`
 
 | Field | Type | Rule |

@@ -134,6 +134,15 @@ A sub-test turns one benign or limiting explanation into something the engine ru
 | `v1` | always | `documented_behavior` |
 | `v1` | `attacker.kind = victim_assisted` | `active_interaction_required` |
 
+**Library v1 as implemented** (`vf-exec`, [ADR 0005](../adr/0005-library-v1-subtests.md)), each reading only the run's own evidence and the signed scope:
+
+| Sub-test | Confirmed when | Doesn't run when |
+|---|---|---|
+| `std.public-by-design` | the owner's view of the object (session 0's baseline) flags it public (`public: true`, `visibility: "public"`, …) | the owner's view isn't JSON |
+| `std.shared-with-attacker` | a **read** claim, and the object names the attacker's app identity (`attributes`), and no stricter door denied the attacker this data | the attacker has no `attributes` |
+| `std.documented-behavior` | a `[documentation]` statement allows the attacker's role the claimed authority | the scope has no `[documentation]` |
+| `std.active-interaction` | — | always in v1 (needs a browser, Phase 3): UI = A, a caveat |
+
 Oracle classes in v1. Object-level (an object reached by its ID, so an ID source matters): `canary_cross_principal`, `value_cross_principal`, `state_cross_principal`. Singleton (a tenant-wide object such as account settings, no ID involved): `setting_cross_principal`.
 
 **Preflight.** G2 rules 1 and 2 need only the candidate. The executor runs them (`vf_verify::preflight`) before sending any traffic, so a claim that's void by its own preconditions costs zero requests.

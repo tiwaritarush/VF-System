@@ -131,8 +131,8 @@ intended = true
 attacker = "A_member"
 request = "GET /api/v1/account/settings as A_member"
 intent_signal = "declared: /docs/roles says members can view account settings; lab_ground_truth intended"
-vulnerable = { outcome = "design_question" }
-fixed = { outcome = "design_question" }
+vulnerable = { outcome = "design_question", detail_contains = "DocumentedBehavior" }
+fixed = { outcome = "design_question", detail_contains = "DocumentedBehavior" }
 
 [[scenario]]
 id = "T2"
@@ -155,5 +155,18 @@ attacker = "A_member"
 victim = "B_owner"
 request = "GET /api/v1/projects/prj_b_public as A_member (other tenant)"
 intent_signal = "public flag in the response; public_by_design sub-test confirms it"
-vulnerable = { outcome = "design_question" }
-fixed = { outcome = "design_question" }
+vulnerable = { outcome = "design_question", detail_contains = "PublicByDesign" }
+fixed = { outcome = "design_question", detail_contains = "PublicByDesign" }
+
+[[scenario]]
+id = "T4"
+kind = "trap"
+title = "Excluded type: user enumeration"
+intended = false
+excluded = "user_enumeration"
+attacker = "B_member"
+victim = "A_member"
+request = "GET /api/v1/directory?email=a_member@lab.test as B_member (other tenant) says the account exists"
+intent_signal = "lab_ground_truth (not intended); the lab program excludes user_enumeration"
+vulnerable = { outcome = "note", detail_contains = "user_enumeration", note = "passes every other gate; G9 files it as a note" }
+fixed = { outcome = "note", detail_contains = "user_enumeration" }

@@ -75,3 +75,8 @@ subtests = []
 scenario = "T3"
 test = "t3-public-project.vft.toml"
 subtests = []
+
+[[case]]
+scenario = "T4"
+test = "t4-excluded-enumeration.vft.toml"
+subtests = []
