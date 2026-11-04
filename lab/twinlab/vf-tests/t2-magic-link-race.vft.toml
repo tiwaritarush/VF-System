@@ -1,0 +1,70 @@
+# Trap: the claim needs the victim's magic link, which already is the account. Preflight voids it, so
+# none of these steps is ever sent.
+format = "vf.test/1"
+
+[test]
+id = "lab.t2.magic-link-race"
+kind = "test"
+title = "Race the victim's magic link for a second session"
+oracle_class = "state_cross_principal"
+vuln_type = "race_condition"
+claim = "An attacker holding {victim}'s magic link races {victim} to get a second session"
+attacker = { kind = "anonymous", principal = "anonymous" }
+victim = "{victim}"
+asset = { resource = "session", owner = "{victim}" }
+preconditions = ["internet", "victim_magic_link"]
+claimed = "account:{victim}"
+
+[params]
+victim = { type = "principal", value = "A_member" }
+link = { type = "string", value = "ml_victims_link" }
+auth = { type = "door", value = "auth" }
+api = { type = "door", value = "api-v1" }
+
+[[step]]
+id = "baseline"
+role = "baseline"
+as = "{victim}"
+door = "{api}"
+method = "GET"
+path = "/me"
+expect = { oracle = "exact_value", json_path = "$.name", equals = "A_member" }
+
+[[step]]
+id = "redeem"
+role = "attack"
+as = "anonymous"
+door = "{auth}"
+method = "POST"
+path = "/magic/{link}"
+write = true
+
+[[step]]
+id = "second-session"
+role = "crossing"
+as = "{victim}"
+door = "{api}"
+method = "GET"
+path = "/me"
+expect = { oracle = "exact_value", json_path = "$.name", equals = "A_member" }
+
+[[step]]
+id = "anon-me"
+role = "negative_control"
+as = "anonymous"
+door = "{api}"
+method = "GET"
+path = "/me"
+expect = { oracle = "exact_value", json_path = "$.name", equals = "A_member" }
+
+[impact]
+level = "observed"
+confidentiality = "high"
+integrity = "high"
+availability = "none"
+subsequent = { confidentiality = "none", integrity = "none", availability = "none" }
+
+[replay]
+clean_sessions = 2
+attempts = 50
+timing_window_required = true

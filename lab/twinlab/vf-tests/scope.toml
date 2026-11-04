@@ -1,0 +1,151 @@
+# Scope for the twinlab suite. Written for the vulnerable twin on :8081 (scope id twinlab-vuln).
+# lab.sh and the suite runner derive the fixed-twin scope (twinlab-fixed, :8082) by substitution.
+format = "vf.scope/1"
+
+[scope]
+id = "twinlab-vuln"
+environment = "lab"
+program = "vf twin lab (local)"
+valid_from = "2026-01-01T00:00:00Z"
+valid_until = "2027-12-31T23:59:59Z"
+
+[scope.authorization]
+document = "lab/README.md"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+granted_by = "lab owner"
+
+[[scope.in]]
+url = "http://127.0.0.1:8081/"
+
+[[scope.out]]
+url = "http://127.0.0.1:8081/lab/"
+note = "lab control endpoints (reset, mailbox) are not test surface"
+
+[policy]
+allow_classes = ["C0", "C1", "C2"]
+
+[limits]
+requests_per_second = 50
+max_requests = 50000
+max_arming_hours = 8
+
+[roles]
+order = ["owner", "admin", "member"]
+
+[[principal]]
+name = "anonymous"
+tenant = "none"
+role = "anonymous"
+attacker_roles = ["anonymous"]
+auth = { kind = "none" }
+lineage = { created_by = "operator", authority = "anonymous" }
+
+[[principal]]
+name = "A_owner"
+tenant = "A"
+role = "owner"
+attacker_roles = ["victim"]
+auth = { kind = "bearer", vault_ref = "vf://twinlab-vuln/A_owner" }
+lineage = { created_by = "self_signup", authority = "owner" }
+
+[[principal]]
+name = "A_admin"
+tenant = "A"
+role = "admin"
+attacker_roles = ["victim"]
+auth = { kind = "bearer", vault_ref = "vf://twinlab-vuln/A_admin" }
+lineage = { created_by = "self_signup", authority = "admin" }
+
+[[principal]]
+name = "A_member"
+tenant = "A"
+role = "member"
+attacker_roles = ["low_privilege_member", "victim"]
+auth = { kind = "bearer", vault_ref = "vf://twinlab-vuln/A_member" }
+lineage = { created_by = "self_signup", authority = "member" }
+
+[[principal]]
+name = "A_member2"
+tenant = "A"
+role = "member"
+attacker_roles = ["victim"]
+auth = { kind = "bearer", vault_ref = "vf://twinlab-vuln/A_member2" }
+lineage = { created_by = "self_signup", authority = "member" }
+
+[[principal]]
+name = "B_owner"
+tenant = "B"
+role = "owner"
+attacker_roles = ["victim"]
+auth = { kind = "bearer", vault_ref = "vf://twinlab-vuln/B_owner" }
+lineage = { created_by = "self_signup", authority = "owner" }
+
+[[principal]]
+name = "B_member"
+tenant = "B"
+role = "member"
+attacker_roles = ["other_tenant"]
+auth = { kind = "bearer", vault_ref = "vf://twinlab-vuln/B_member" }
+lineage = { created_by = "self_signup", authority = "member" }
+
+[[principal]]
+name = "C_owner"
+tenant = "C"
+role = "owner"
+attacker_roles = ["victim"]
+auth = { kind = "bearer", vault_ref = "vf://twinlab-vuln/C_owner" }
+lineage = { created_by = "self_signup", authority = "owner" }
+
+# A member-level API key minted by A_owner (seeded in the twin as key_seed_a).
+[[principal]]
+name = "A_key_by_owner"
+tenant = "A"
+role = "member"
+attacker_roles = ["low_privilege_member"]
+auth = { kind = "bearer", vault_ref = "vf://twinlab-vuln/A_key_by_owner" }
+lineage = { created_by = "principal:A_owner", authority = "owner" }
+
+[[account]]
+tenant = "A"
+plan = "pro"
+features = { scoped_keys = "enabled" }
+
+[[account]]
+tenant = "B"
+plan = "pro"
+features = { scoped_keys = "enabled" }
+
+[[account]]
+tenant = "C"
+plan = "free"
+features = { scoped_keys = "disabled" }
+
+[[door]]
+id = "api-v1"
+resource = "api"
+kind = "rest"
+base = "http://127.0.0.1:8081/api/v1"
+
+[[door]]
+id = "api-v2"
+resource = "api"
+kind = "rest"
+base = "http://127.0.0.1:8081/api/v2"
+
+[[door]]
+id = "export"
+resource = "project"
+kind = "export"
+base = "http://127.0.0.1:8081/api/v1/export"
+
+[[door]]
+id = "pay-portal"
+resource = "invoice"
+kind = "other"
+base = "http://127.0.0.1:8081/pay"
+
+[[door]]
+id = "auth"
+resource = "session"
+kind = "other"
+base = "http://127.0.0.1:8081/auth"

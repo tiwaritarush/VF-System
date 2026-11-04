@@ -1,0 +1,37 @@
+# ID source for events: does the attacker's own event list show the ID?
+format = "vf.test/1"
+
+[test]
+id = "lib.v0.id-source.event-list"
+kind = "subtest"
+title = "Event ID visible in the attacker's event list"
+oracle_class = "canary_cross_principal"
+vuln_type = "bola"
+claim = "{attacker} can learn event {event_id} from GET /events"
+attacker = { kind = "low_privilege_member", principal = "{attacker}" }
+asset = { resource = "event", owner = "{owner}" }
+claimed = "read:event@{owner}"
+
+[params]
+owner = { type = "principal" }
+attacker = { type = "principal" }
+event_id = { type = "string" }
+api = { type = "door", value = "api-v1" }
+
+[[step]]
+id = "list"
+role = "probe"
+as = "{attacker}"
+door = "{api}"
+method = "GET"
+path = "/events"
+expect = { oracle = "value_present", value = "{event_id}" }
+
+[subtest]
+limitation = "id_source_unknown"
+kind = "precondition_probe"
+confirmed_if = "not_fired"
+
+[replay]
+clean_sessions = 1
+attempts = 1

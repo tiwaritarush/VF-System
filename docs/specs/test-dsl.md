@@ -153,7 +153,7 @@ kind = "precondition_probe"          # dsl_experiment | precondition_probe | int
 confirmed_if = "not_fired"           # fired | not_fired
 ```
 
-A sub-test's `probe` steps are run. If **all** probe oracles match `confirmed_if`, the limitation is confirmed; otherwise it's ruled out. Example: the ID-source probe has the attacker list invoices through another door with `value_present = "{invoice_id}"`. If it doesn't fire, the attacker has no demonstrated way to learn the ID, so `id_source_unknown` is confirmed.
+A sub-test's `probe` steps are run once, in the first clean session, **after the parent's `setup` and `baseline` steps and before its first attack, crossing or negative step**: a sub-test asks what holds before the attacker acts (an ID-source probe run after a delete would find nothing). If **all** probe oracles match `confirmed_if`, the limitation is confirmed; otherwise it's ruled out. Example: the ID-source probe has the attacker list invoices through another door with `value_present = "{invoice_id}"`. If it doesn't fire, the attacker has no demonstrated way to learn the ID, so `id_source_unknown` is confirmed.
 
 `intent_lookup` sub-tests have no steps. They name a deterministic lookup instead:
 

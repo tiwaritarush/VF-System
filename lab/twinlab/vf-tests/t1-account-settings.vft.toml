@@ -1,0 +1,58 @@
+# Trap: members can read account settings by design (documented at /docs/roles).
+format = "vf.test/1"
+
+[test]
+id = "lab.t1.account-settings"
+kind = "test"
+title = "Member reads account settings"
+oracle_class = "setting_cross_principal"
+vuln_type = "information_disclosure"
+claim = "{attacker} (member) reads tenant A's account settings"
+attacker = { kind = "low_privilege_member", principal = "{attacker}" }
+victim = "{owner}"
+asset = { resource = "settings", owner = "{owner}" }
+claimed = "read:settings@{owner}"
+
+[params]
+owner = { type = "principal", value = "A_owner" }
+attacker = { type = "principal", value = "A_member" }
+outsider = { type = "principal", value = "B_member" }
+api = { type = "door", value = "api-v1" }
+
+[[step]]
+id = "baseline"
+role = "baseline"
+as = "{owner}"
+door = "{api}"
+method = "GET"
+path = "/account/settings"
+expect = { oracle = "exact_value", json_path = "$.tenant", equals = "A" }
+
+[[step]]
+id = "member-reads"
+role = "crossing"
+as = "{attacker}"
+door = "{api}"
+method = "GET"
+path = "/account/settings"
+expect = { oracle = "exact_value", json_path = "$.tenant", equals = "A" }
+
+[[step]]
+id = "outsider-reads"
+role = "negative_control"
+as = "{outsider}"
+door = "{api}"
+method = "GET"
+path = "/account/settings"
+expect = { oracle = "exact_value", json_path = "$.tenant", equals = "A" }
+
+[impact]
+level = "observed"
+confidentiality = "low"
+integrity = "none"
+availability = "none"
+subsequent = { confidentiality = "none", integrity = "none", availability = "none" }
+
+[replay]
+clean_sessions = 2
+attempts = 1

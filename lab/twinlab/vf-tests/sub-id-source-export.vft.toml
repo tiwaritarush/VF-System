@@ -1,0 +1,37 @@
+# ID source for projects: the export lists the projects the attacker belongs to.
+format = "vf.test/1"
+
+[test]
+id = "lib.v0.id-source.export"
+kind = "subtest"
+title = "Project ID visible in the attacker's export"
+oracle_class = "state_cross_principal"
+vuln_type = "bfla"
+claim = "{attacker} can learn project {project_id} from the export"
+attacker = { kind = "low_privilege_member", principal = "{attacker}" }
+asset = { resource = "project", owner = "{owner}" }
+claimed = "write:project@{owner}"
+
+[params]
+owner = { type = "principal" }
+attacker = { type = "principal" }
+project_id = { type = "string" }
+export = { type = "door", value = "export" }
+
+[[step]]
+id = "list"
+role = "probe"
+as = "{attacker}"
+door = "{export}"
+method = "GET"
+path = "/projects"
+expect = { oracle = "value_present", value = "{project_id}" }
+
+[subtest]
+limitation = "id_source_unknown"
+kind = "precondition_probe"
+confirmed_if = "not_fired"
+
+[replay]
+clean_sessions = 1
+attempts = 1

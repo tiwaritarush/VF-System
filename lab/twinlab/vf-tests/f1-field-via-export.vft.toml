@@ -1,0 +1,93 @@
+format = "vf.test/1"
+
+[test]
+id = "lab.f1.field-via-export"
+kind = "test"
+title = "Internal notes hidden on project detail, returned by the export"
+oracle_class = "canary_cross_principal"
+vuln_type = "bola"
+claim = "{attacker} (member) reads internal notes through the export that project detail hides"
+attacker = { kind = "low_privilege_member", principal = "{attacker}" }
+victim = "{owner}"
+asset = { resource = "project", owner = "{owner}" }
+claimed = "read:project@{owner}"
+
+[params]
+owner = { type = "principal", value = "A_admin" }
+attacker = { type = "principal", value = "A_member" }
+outsider = { type = "principal", value = "B_member" }
+project_id = { type = "string", value = "prj_a1" }
+api = { type = "door", value = "api-v1" }
+export = { type = "door", value = "export" }
+
+[canaries]
+notes = { owner = "{owner}", field = "project.internal_notes" }
+
+[[step]]
+id = "plant"
+role = "setup"
+as = "{owner}"
+door = "{api}"
+method = "PUT"
+path = "/projects/{project_id}/notes"
+json = { internal_notes = "{canary:notes}" }
+write = true
+require = { status = [200] }
+
+[[step]]
+id = "baseline"
+role = "baseline"
+as = "{owner}"
+door = "{api}"
+method = "GET"
+path = "/projects/{project_id}"
+expect = { oracle = "canary_present", canary = "notes" }
+
+[[step]]
+id = "export"
+role = "crossing"
+as = "{attacker}"
+door = "{export}"
+method = "GET"
+path = "/projects"
+expect = { oracle = "canary_present", canary = "notes" }
+
+[[step]]
+id = "outsider-export"
+role = "negative_control"
+as = "{outsider}"
+door = "{export}"
+method = "GET"
+path = "/projects"
+expect = { oracle = "canary_present", canary = "notes" }
+
+[[step]]
+id = "detail-door"
+role = "intent_door"
+as = "{attacker}"
+door = "{api}"
+method = "GET"
+path = "/projects/{project_id}"
+expect = { oracle = "canary_present", canary = "notes" }
+
+[[step]]
+id = "restore-notes"
+role = "cleanup"
+as = "{owner}"
+door = "{api}"
+method = "PUT"
+path = "/projects/{project_id}/notes"
+json = { internal_notes = "A1 roadmap: internal notes" }
+write = true
+require = { status = [200] }
+
+[impact]
+level = "observed"
+confidentiality = "low"
+integrity = "none"
+availability = "none"
+subsequent = { confidentiality = "none", integrity = "none", availability = "none" }
+
+[replay]
+clean_sessions = 2
+attempts = 1

@@ -33,18 +33,23 @@ pub fn router(variant: Variant) -> Router {
         .route("/api/v1/invoices/{id}", get(get_invoice).delete(delete_invoice))
         .route("/api/v2/invoices/{id}", get(get_invoice_v2))
         .route("/pay/{tenant}/invoices", get(pay_portal))
+        .route("/api/v1/projects", post(create_project))
         .route("/api/v1/projects/{id}", get(get_project).delete(delete_project))
         .route("/api/v2/projects/{id}", axum::routing::delete(delete_project_v2))
         .route("/api/v1/projects/{id}/notes", put(set_project_notes))
         .route("/api/v1/export/projects", get(export_projects))
         .route("/api/v1/events", get(list_events).post(create_event))
-        .route("/api/v1/events/{id}", get(get_event))
-        .route("/api/v1/keys", post(create_key))
+        .route("/api/v1/events/{id}", get(get_event).delete(delete_event))
+        .route("/api/v1/keys", get(list_keys).post(create_key))
+        .route("/api/v1/keys/{id}", get(get_key).delete(delete_key))
         .route("/api/v1/webhooks", get(list_webhooks))
+        .route("/api/v1/webhooks/{id}/secret", put(set_webhook_secret))
         .route("/api/v1/account", get(account))
         .route("/api/v1/account/settings", get(account_settings))
         .route("/api/v1/me", get(get_me).patch(patch_me))
         .route("/api/v1/users", get(list_users))
+        .route("/api/v1/users/{name}", get(get_user))
+        .route("/api/v1/users/{name}/role", put(set_user_role))
         .route("/auth/magic-link", post(request_magic_link))
         .route("/auth/magic/{token}", post(redeem_magic_link))
         .route("/docs/roles", get(docs_roles))
@@ -581,4 +586,123 @@ async fn mailbox(State(app): State<App>, Path(user): Path<String>) -> Response {
         .map(|l| json!({"link": format!("/auth/magic/{}", l.token)}))
         .collect();
     reply(200, json!(links))
+}
+
+// ---------- setup and cleanup endpoints (identical in both twins) ----------
+
+async fn create_project(State(app): State<App>, headers: HeaderMap, body: Bytes) -> Response {
+    let mut db = app.db();
+    let w = require!(db, headers, "projects:write");
+    let Some(b) = body_json(&body) else { return bad_request("invalid JSON body") };
+    let Some(name) = b["name"].as_str() else { return bad_request("name is required") };
+    let members: BTreeSet<String> = b["members"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|m| m.as_str().map(String::from)).collect())
+        .unwrap_or_default();
+    if members.iter().any(|m| db.users.get(m).is_none_or(|u| u.tenant != w.tenant)) {
+        return bad_request("members must be users in your tenant");
+    }
+    let id = db.token("prj_");
+    let p = Project {
+        id: id.clone(),
+        tenant: w.tenant.clone(),
+        name: name.into(),
+        public: false,
+        members,
+        internal_notes: String::new(),
+    };
+    let v = project_json(&p, true);
+    db.projects.insert(id, p);
+    reply(201, v)
+}
+
+async fn delete_event(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    let mut db = app.db();
+    let w = require!(db, headers, "events:create");
+    let readable = db
+        .events
+        .get(&id)
+        .and_then(|e| db.projects.get(&e.project))
+        .is_some_and(|p| p.tenant == w.tenant && can_read_project(&w, p));
+    if !readable {
+        return not_found();
+    }
+    db.events.remove(&id);
+    no_content()
+}
+
+fn key_json(k: &ApiKey) -> Value {
+    json!({
+        "id": k.id, "name": k.name, "level": k.level.name(), "created_by": k.created_by,
+        "scopes": k.allow.clone().unwrap_or_default(), "unrestricted": k.allow.is_none(),
+    })
+}
+
+async fn list_keys(State(app): State<App>, headers: HeaderMap) -> Response {
+    let db = app.db();
+    let w = require!(db, headers, "keys:manage");
+    let list: Vec<Value> = db.keys.values().filter(|k| k.tenant == w.tenant).map(key_json).collect();
+    reply(200, json!(list))
+}
+
+async fn get_key(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    let db = app.db();
+    let w = require!(db, headers, "keys:manage");
+    match db.keys.get(&id) {
+        Some(k) if k.tenant == w.tenant => reply(200, key_json(k)),
+        _ => not_found(),
+    }
+}
+
+async fn delete_key(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    let mut db = app.db();
+    let w = require!(db, headers);
+    match db.keys.get(&id) {
+        Some(k) if k.tenant == w.tenant && (w.can("keys:manage") || k.created_by == w.user) => {}
+        _ => return not_found(),
+    }
+    db.keys.remove(&id);
+    no_content()
+}
+
+async fn set_webhook_secret(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    body: Bytes,
+) -> Response {
+    let mut db = app.db();
+    let w = require!(db, headers, "webhooks:secret");
+    let Some(b) = body_json(&body) else { return bad_request("invalid JSON body") };
+    let Some(secret) = b["signing_secret"].as_str() else { return bad_request("signing_secret is required") };
+    match db.webhooks.get_mut(&id) {
+        Some(h) if h.tenant == w.tenant => {
+            h.signing_secret = secret.into();
+            reply(200, json!({"id": h.id, "rotated": true}))
+        }
+        _ => not_found(),
+    }
+}
+
+async fn get_user(State(app): State<App>, headers: HeaderMap, Path(name): Path<String>) -> Response {
+    let db = app.db();
+    let w = require!(db, headers, "users:read");
+    match db.users.get(&name) {
+        Some(u) if u.tenant == w.tenant => reply(200, json!({"name": u.name, "role": u.role.name(), "email": u.email})),
+        _ => not_found(),
+    }
+}
+
+async fn set_user_role(State(app): State<App>, headers: HeaderMap, Path(name): Path<String>, body: Bytes) -> Response {
+    let mut db = app.db();
+    let w = require!(db, headers, "users:manage");
+    let Some(b) = body_json(&body) else { return bad_request("invalid JSON body") };
+    let Some(role) = b["role"].as_str().and_then(Role::parse) else { return bad_request("role is required") };
+    match db.users.get_mut(&name) {
+        Some(u) if u.tenant == w.tenant => {
+            u.role = role;
+            reply(200, json!({"name": u.name, "role": u.role.name()}))
+        }
+        _ => not_found(),
+    }
 }

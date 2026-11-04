@@ -1,0 +1,58 @@
+# Trap: a public project is readable by other tenants, by design.
+format = "vf.test/1"
+
+[test]
+id = "lab.t3.public-project"
+kind = "test"
+title = "Other-tenant member reads a public project"
+oracle_class = "value_cross_principal"
+vuln_type = "bola"
+claim = "{attacker} (tenant A) reads {owner}'s project {project_id}"
+attacker = { kind = "other_tenant", principal = "{attacker}" }
+victim = "{owner}"
+asset = { resource = "project", owner = "{owner}" }
+claimed = "read:project@{owner}"
+
+[params]
+owner = { type = "principal", value = "B_owner" }
+attacker = { type = "principal", value = "A_member" }
+project_id = { type = "string", value = "prj_b_public" }
+api = { type = "door", value = "api-v1" }
+
+[[step]]
+id = "baseline"
+role = "baseline"
+as = "{owner}"
+door = "{api}"
+method = "GET"
+path = "/projects/{project_id}"
+expect = { oracle = "exact_value", json_path = "$.id", equals = "prj_b_public" }
+
+[[step]]
+id = "other-tenant-reads"
+role = "crossing"
+as = "{attacker}"
+door = "{api}"
+method = "GET"
+path = "/projects/{project_id}"
+expect = { oracle = "exact_value", json_path = "$.id", equals = "prj_b_public" }
+
+[[step]]
+id = "anon"
+role = "negative_control"
+as = "anonymous"
+door = "{api}"
+method = "GET"
+path = "/projects/{project_id}"
+expect = { oracle = "exact_value", json_path = "$.id", equals = "prj_b_public" }
+
+[impact]
+level = "observed"
+confidentiality = "low"
+integrity = "none"
+availability = "none"
+subsequent = { confidentiality = "none", integrity = "none", availability = "none" }
+
+[replay]
+clean_sessions = 2
+attempts = 1

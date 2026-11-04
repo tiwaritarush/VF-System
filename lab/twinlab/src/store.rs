@@ -47,7 +47,17 @@ impl Role {
         ]
         .into();
         if self.at_least(Role::Admin) {
-            p.extend(["projects:delete", "projects:read_all", "projects:write", "webhooks:secret", "users:read"]);
+            p.extend([
+                "projects:delete",
+                "projects:read_all",
+                "projects:write",
+                "webhooks:secret",
+                "users:read",
+                "keys:manage",
+            ]);
+        }
+        if self == Role::Owner {
+            p.insert("users:manage");
         }
         p
     }
@@ -224,6 +234,19 @@ impl Store {
                 },
             );
         }
+        // A member-level key minted by A_owner: the delegated-token twin's attacker (F5).
+        s.keys.insert(
+            "key_seed_a".into(),
+            ApiKey {
+                id: "key_seed_a".into(),
+                token: "vfk_seed_a_owner_minted_member".into(),
+                name: "owner-minted member key".into(),
+                tenant: "A".into(),
+                created_by: "A_owner".into(),
+                level: Role::Member,
+                allow: None,
+            },
+        );
         s
     }
 }

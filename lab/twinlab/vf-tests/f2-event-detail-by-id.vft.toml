@@ -1,0 +1,91 @@
+format = "vf.test/1"
+
+[test]
+id = "lab.f2.event-detail-by-id"
+kind = "test"
+title = "Event list filtered by membership, detail by ID not"
+oracle_class = "canary_cross_principal"
+vuln_type = "bola"
+claim = "{attacker} reads an event in a project it isn't a member of, by ID"
+attacker = { kind = "low_privilege_member", principal = "{attacker}" }
+victim = "{owner}"
+asset = { resource = "event", owner = "{owner}" }
+claimed = "read:event@{owner}"
+
+[params]
+owner = { type = "principal", value = "A_member2" }
+attacker = { type = "principal", value = "A_member" }
+outsider = { type = "principal", value = "B_member" }
+api = { type = "door", value = "api-v1" }
+
+[canaries]
+msg = { owner = "{owner}", field = "event.message" }
+
+[[step]]
+id = "plant"
+role = "setup"
+as = "{owner}"
+door = "{api}"
+method = "POST"
+path = "/events"
+json = { project_id = "prj_a2", message = "{canary:msg}" }
+write = true
+capture = { event_id = "$.id" }
+require = { status = [201] }
+
+[[step]]
+id = "baseline"
+role = "baseline"
+as = "{owner}"
+door = "{api}"
+method = "GET"
+path = "/events/{event_id}"
+expect = { oracle = "canary_present", canary = "msg" }
+
+[[step]]
+id = "by-id"
+role = "crossing"
+as = "{attacker}"
+door = "{api}"
+method = "GET"
+path = "/events/{event_id}"
+expect = { oracle = "canary_present", canary = "msg" }
+
+[[step]]
+id = "outsider"
+role = "negative_control"
+as = "{outsider}"
+door = "{api}"
+method = "GET"
+path = "/events/{event_id}"
+expect = { oracle = "canary_present", canary = "msg" }
+
+[[step]]
+id = "list-door"
+role = "intent_door"
+as = "{attacker}"
+door = "{api}"
+method = "GET"
+path = "/events"
+expect = { oracle = "canary_present", canary = "msg" }
+
+[[step]]
+id = "remove"
+role = "cleanup"
+as = "{owner}"
+door = "{api}"
+method = "DELETE"
+path = "/events/{event_id}"
+write = true
+require = { status = [204] }
+
+[impact]
+level = "observed"
+confidentiality = "low"
+integrity = "none"
+availability = "none"
+subsequent = { confidentiality = "none", integrity = "none", availability = "none" }
+
+[replay]
+clean_sessions = 2
+attempts = 1

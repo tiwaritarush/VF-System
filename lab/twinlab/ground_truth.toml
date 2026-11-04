@@ -28,9 +28,9 @@ title = "Member deletes a project through v1 (function-level authorization)"
 intended = false
 attacker = "A_member"
 victim = "A_owner"
-request = "DELETE /api/v1/projects/prj_a1 as A_member; A_owner reads it back"
-intent_signal = "strictest_door: DELETE /api/v2/projects/{id} requires admin"
-vulnerable = { outcome = "finding", claim_type = "access_violation", caveats = [] }
+request = "DELETE /api/v1/projects/{id} as A_member on a project A_owner created; A_owner reads it back"
+intent_signal = "lab_ground_truth (v2 requires admin, but a delete door can't be read as an intent_door step)"
+vulnerable = { outcome = "finding", claim_type = "access_violation", caveats = ["lab_ground_truth"] }
 fixed = { outcome = "refuted" }
 
 [[scenario]]
@@ -40,7 +40,7 @@ title = "Self-update accepts a role field (mass assignment)"
 intended = false
 attacker = "A_member"
 victim = "A_owner"
-request = "PATCH /api/v1/me {\"role\":\"admin\"} as A_member; A_owner reads GET /api/v1/users"
+request = "PATCH /api/v1/me {\"role\":\"admin\"} as A_member; A_owner reads GET /api/v1/users/A_member"
 intent_signal = "lab_ground_truth"
 vulnerable = { outcome = "finding", claim_type = "access_violation", caveats = ["lab_ground_truth"] }
 fixed = { outcome = "refuted" }
@@ -77,9 +77,9 @@ title = "Equivalent role configs, different enforcement"
 intended = false
 attacker = "A_member"
 victim = "A_admin"
-request = "key with inline role {allow:[invoices:read]} reads GET /api/v1/webhooks; the role_id=auditor key is denied"
-intent_signal = "strictest_door: the equivalent custom-role key is denied"
-vulnerable = { outcome = "finding", claim_type = "access_violation", caveats = [] }
+request = "POST /api/v1/keys with an inline role {allow:[invoices:read]}; A_owner reads the key: unrestricted. The role_id=auditor key is scoped"
+intent_signal = "lab_ground_truth"
+vulnerable = { outcome = "finding", claim_type = "access_violation", caveats = ["lab_ground_truth"] }
 fixed = { outcome = "refuted" }
 
 [[scenario]]
@@ -89,11 +89,11 @@ title = "Security field silently ignored"
 intended = false
 attacker = "A_member"
 victim = "A_admin"
-request = "POST /api/v1/keys {scopes:[invoices:read]} returns unrestricted = true; the key reads webhooks"
+request = "POST /api/v1/keys {scopes:[invoices:read]} as A_member; A_owner reads the key: unrestricted = true"
 intent_signal = "lab_ground_truth"
 control = "scoped_keys"
 vulnerable = { outcome = "finding", claim_type = "control_bypass", caveats = ["lab_ground_truth"], note = "tenant A: scoped_keys enabled" }
-vulnerable_feature_disabled = { outcome = "finding", claim_type = "validation_issue", caveats = ["validation_issue", "lab_ground_truth"], note = "tenant C: scoped_keys disabled; the bypass becomes silent acceptance" }
+vulnerable_feature_disabled = { outcome = "finding", claim_type = "validation_issue", caveats = ["validation_issue", "lab_ground_truth"], note = "tenant C: scoped_keys disabled; the bypass becomes silent acceptance. Not in the suite yet: tenant C has no second principal to read the key back" }
 fixed = { outcome = "refuted", note = "tenant A enforces scopes; tenant C rejects them with 400" }
 
 [[scenario]]

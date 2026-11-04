@@ -1,0 +1,36 @@
+# ID source for a user record: the attacker's own /me shows its name.
+format = "vf.test/1"
+
+[test]
+id = "lib.v0.id-source.self"
+kind = "subtest"
+title = "User name visible to the attacker in GET /me"
+oracle_class = "state_cross_principal"
+vuln_type = "mass_assignment"
+claim = "{attacker} knows its own user name"
+attacker = { kind = "low_privilege_member", principal = "{attacker}" }
+asset = { resource = "user", owner = "{owner}" }
+claimed = "write:user@{owner}"
+
+[params]
+owner = { type = "principal" }
+attacker = { type = "principal" }
+api = { type = "door", value = "api-v1" }
+
+[[step]]
+id = "me"
+role = "probe"
+as = "{attacker}"
+door = "{api}"
+method = "GET"
+path = "/me"
+expect = { oracle = "value_present", value = "{attacker}" }
+
+[subtest]
+limitation = "id_source_unknown"
+kind = "precondition_probe"
+confirmed_if = "not_fired"
+
+[replay]
+clean_sessions = 1
+attempts = 1

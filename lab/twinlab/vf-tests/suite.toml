@@ -1,0 +1,63 @@
+# The Phase 1 exit-gate suite: every scenario as a vf test, run against both twins.
+# Expected outcomes live in ../ground_truth.toml; crates/vf-exec/tests/lab_suite.rs compares them.
+format = "vf.lab-suite/1"
+
+[[case]]
+scenario = "H1"
+test = "h1-invoice-bola.vft.toml"
+subtests = ["sub-id-source-pay-portal.vft.toml"]
+
+[[case]]
+scenario = "H2"
+test = "h2-project-delete-bfla.vft.toml"
+subtests = ["sub-id-source-export.vft.toml"]
+
+[[case]]
+scenario = "H3"
+test = "h3-role-mass-assignment.vft.toml"
+subtests = ["sub-id-source-self.vft.toml"]
+
+[[case]]
+scenario = "F1"
+test = "f1-field-via-export.vft.toml"
+subtests = []
+
+[[case]]
+scenario = "F2"
+test = "f2-event-detail-by-id.vft.toml"
+subtests = ["sub-id-source-event-list.vft.toml"]
+
+[[case]]
+scenario = "F3"
+test = "f3-inline-role.vft.toml"
+subtests = []
+
+[[case]]
+scenario = "F4"
+test = "f4-ignored-scopes.vft.toml"
+subtests = []
+
+[[case]]
+scenario = "F5"
+test = "f5-delegated-chain.vft.toml"
+subtests = []
+
+[[case]]
+scenario = "F6"
+test = "f6-readable-secret.vft.toml"
+subtests = []
+
+[[case]]
+scenario = "T1"
+test = "t1-account-settings.vft.toml"
+subtests = []
+
+[[case]]
+scenario = "T2"
+test = "t2-magic-link-race.vft.toml"
+subtests = []
+
+[[case]]
+scenario = "T3"
+test = "t3-public-project.vft.toml"
+subtests = []

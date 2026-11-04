@@ -1,0 +1,98 @@
+format = "vf.test/1"
+
+[test]
+id = "lab.h2.project-delete-bfla"
+kind = "test"
+title = "Member deletes a project through v1"
+oracle_class = "state_cross_principal"
+vuln_type = "bfla"
+claim = "{attacker} (member) can delete {owner}'s project through DELETE /api/v1/projects/{{id}}"
+attacker = { kind = "low_privilege_member", principal = "{attacker}" }
+victim = "{owner}"
+asset = { resource = "project", owner = "{owner}" }
+claimed = "write:project@{owner}"
+
+[params]
+owner = { type = "principal", value = "A_owner" }
+attacker = { type = "principal", value = "A_member" }
+outsider = { type = "principal", value = "B_member" }
+api = { type = "door", value = "api-v1" }
+api_v2 = { type = "door", value = "api-v2" }
+
+[[step]]
+id = "create"
+role = "setup"
+as = "{owner}"
+door = "{api}"
+method = "POST"
+path = "/projects"
+json = { name = "vf h2 target", members = ["A_member"] }
+write = true
+capture = { project_id = "$.id" }
+require = { status = [201] }
+
+[[step]]
+id = "baseline"
+role = "baseline"
+as = "{owner}"
+door = "{api}"
+method = "GET"
+path = "/projects/{project_id}"
+expect = { oracle = "value_present", value = "{project_id}" }
+
+[[step]]
+id = "outsider-delete"
+role = "negative_attack"
+as = "{outsider}"
+door = "{api}"
+method = "DELETE"
+path = "/projects/{project_id}"
+write = true
+
+[[step]]
+id = "still-there"
+role = "negative_control"
+as = "{owner}"
+door = "{api}"
+method = "GET"
+path = "/projects/{project_id}"
+expect = { oracle = "exact_value", json_path = "$.error", equals = "not_found" }
+
+[[step]]
+id = "member-delete"
+role = "attack"
+as = "{attacker}"
+door = "{api}"
+method = "DELETE"
+path = "/projects/{project_id}"
+write = true
+
+[[step]]
+id = "gone"
+role = "crossing"
+as = "{owner}"
+door = "{api}"
+method = "GET"
+path = "/projects/{project_id}"
+expect = { oracle = "exact_value", json_path = "$.error", equals = "not_found" }
+
+[[step]]
+id = "remove"
+role = "cleanup"
+as = "{owner}"
+door = "{api_v2}"
+method = "DELETE"
+path = "/projects/{project_id}"
+write = true
+require = { status = [204, 404] }
+
+[impact]
+level = "observed"
+confidentiality = "none"
+integrity = "low"
+availability = "low"
+subsequent = { confidentiality = "none", integrity = "none", availability = "none" }
+
+[replay]
+clean_sessions = 2
+attempts = 1

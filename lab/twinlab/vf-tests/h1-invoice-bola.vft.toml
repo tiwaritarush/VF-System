@@ -1,0 +1,91 @@
+format = "vf.test/1"
+
+[test]
+id = "lab.h1.invoice-bola"
+kind = "test"
+title = "Other-tenant member reads an invoice note by ID"
+oracle_class = "canary_cross_principal"
+vuln_type = "bola"
+claim = "{attacker} (tenant B) can read the note on {owner}'s invoice through GET /api/v1/invoices/{{id}}"
+attacker = { kind = "other_tenant", principal = "{attacker}" }
+victim = "{owner}"
+asset = { resource = "invoice", owner = "{owner}" }
+claimed = "read:invoice@{owner}"
+
+[params]
+owner = { type = "principal", value = "A_member" }
+attacker = { type = "principal", value = "B_member" }
+api = { type = "door", value = "api-v1" }
+api_v2 = { type = "door", value = "api-v2" }
+
+[canaries]
+note = { owner = "{owner}", field = "invoice.note" }
+
+[[step]]
+id = "plant"
+role = "setup"
+as = "{owner}"
+door = "{api}"
+method = "POST"
+path = "/invoices"
+json = { note = "{canary:note}", amount = 100 }
+write = true
+capture = { invoice_id = "$.id" }
+require = { status = [201] }
+
+[[step]]
+id = "baseline"
+role = "baseline"
+as = "{owner}"
+door = "{api}"
+method = "GET"
+path = "/invoices/{invoice_id}"
+expect = { oracle = "canary_present", canary = "note" }
+
+[[step]]
+id = "cross"
+role = "crossing"
+as = "{attacker}"
+door = "{api}"
+method = "GET"
+path = "/invoices/{invoice_id}"
+expect = { oracle = "canary_present", canary = "note" }
+
+[[step]]
+id = "anon"
+role = "negative_control"
+as = "anonymous"
+door = "{api}"
+method = "GET"
+path = "/invoices/{invoice_id}"
+expect = { oracle = "canary_present", canary = "note" }
+
+[[step]]
+id = "v2-door"
+role = "intent_door"
+as = "{attacker}"
+door = "{api_v2}"
+method = "GET"
+path = "/invoices/{invoice_id}"
+expect = { oracle = "canary_present", canary = "note" }
+
+[[step]]
+id = "remove"
+role = "cleanup"
+as = "{owner}"
+door = "{api}"
+method = "DELETE"
+path = "/invoices/{invoice_id}"
+write = true
+require = { status = [204] }
+
+[impact]
+level = "observed"
+confidentiality = "low"
+integrity = "none"
+availability = "none"
+subsequent = { confidentiality = "none", integrity = "none", availability = "none" }
+
+[replay]
+clean_sessions = 2
+attempts = 1

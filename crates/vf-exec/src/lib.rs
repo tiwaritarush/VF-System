@@ -3,7 +3,7 @@
 //! ```text
 //! test ─► preflight (G2 on the candidate alone: an absurd claim sends zero requests)
 //!      ─► for each clean session: steps ─► kernel.authorize ─► vf-http ─► oracles ─► ledger
-//!            (session 0 also runs the sub-tests, before cleanup)
+//!            (session 0 runs the sub-tests after setup and baseline, before anything acts)
 //!      ─► EvidenceSet ─► vf_verify::run ─► ledger
 //! ```
 //!
@@ -164,6 +164,8 @@ struct Observed {
     breadth_fired: bool,
     /// The baseline didn't fire in at least one session.
     baseline_failed: bool,
+    /// capture name → principal whose response it came from (session 0)
+    captured_by: BTreeMap<String, String>,
     wrote: bool,
     cleanup_ok: bool,
     ledger_refs: Vec<String>,
@@ -233,6 +235,9 @@ impl<'a> Executor<'a> {
             }
         }
         obs.subtests.extend(self.standard_subtests(&candidate)?);
+        if let Some(rec) = self.id_source_from_capture(test, &candidate, &obs)? {
+            obs.subtests.push(rec);
+        }
 
         let evidence = self.evidence(test, candidate, obs, cfg)?;
         evidence.validate().map_err(|e| ExecError::Config(format!("assembled evidence is invalid:\n{e}")))?;
@@ -297,7 +302,14 @@ impl<'a> Executor<'a> {
     ) -> Result<(), Halt> {
         let mut crossing_fired = false;
         let mut baseline_all = true;
+        let mut subtests_done = session != 0;
         for step in test.step.iter().filter(|s| s.role != StepRole::Cleanup) {
+            // Sub-tests ask what the attacker can learn *before* acting, so in session 0 they run after
+            // setup and baseline, before the first attack, crossing or negative step changes anything.
+            if !subtests_done && !matches!(step.role, StepRole::Setup | StepRole::Baseline) {
+                self.subtests(subtests, candidate, b, obs, cfg).await?;
+                subtests_done = true;
+            }
             let repeats = if step.role == StepRole::Crossing { test.replay.attempts } else { 1 };
             for attempt in 0..repeats {
                 let x = self.exchange(step, b, session, attempt, cfg).await?;
@@ -311,7 +323,12 @@ impl<'a> Executor<'a> {
                     ));
                 }
                 if attempt == 0 {
-                    capture(step, &x, b);
+                    for name in capture(step, &x, b) {
+                        if session == 0 {
+                            let who = b.resolve(&step.as_principal).unwrap_or_default();
+                            obs.captured_by.insert(name, who);
+                        }
+                    }
                 }
                 let Some(expect) = &step.expect else { continue };
                 let (fired, r) = self.oracle(step, expect, &x, b, session, attempt)?;
@@ -342,14 +359,26 @@ impl<'a> Executor<'a> {
             obs.crossing.sessions_fired += 1;
         }
         obs.baseline_failed |= !baseline_all;
-        if session == 0 {
-            for sub in subtests {
-                let rec = self.run_subtest(sub, candidate, b, cfg).await?;
-                if let SubTestStatus::Executed { ledger_ref, .. } = &rec.status {
-                    obs.ledger_refs.push(ledger_ref.clone());
-                }
-                obs.subtests.push(rec);
+        if !subtests_done {
+            self.subtests(subtests, candidate, b, obs, cfg).await?;
+        }
+        Ok(())
+    }
+
+    async fn subtests(
+        &mut self,
+        subtests: &[TestFile],
+        candidate: &Candidate,
+        b: &Bindings,
+        obs: &mut Observed,
+        cfg: &mut RunConfig<'_>,
+    ) -> Result<(), Halt> {
+        for sub in subtests {
+            let rec = self.run_subtest(sub, candidate, b, cfg).await?;
+            if let SubTestStatus::Executed { ledger_ref, .. } = &rec.status {
+                obs.ledger_refs.push(ledger_ref.clone());
             }
+            obs.subtests.push(rec);
         }
         Ok(())
     }
@@ -633,6 +662,46 @@ impl<'a> Executor<'a> {
         Ok(out)
     }
 
+    /// Library v0 ID-source check from the run itself, for object-level candidates:
+    /// - the crossing request names no object ID (a collection read): no ID is needed → ruled out;
+    /// - an ID it names was captured from a response served to the attacker → ruled out.
+    ///
+    /// Otherwise it says nothing, and a DSL probe (or its absence) decides. Object IDs in object-level
+    /// tests must be written as placeholders, never literals, or this check can't see them.
+    fn id_source_from_capture(
+        &mut self,
+        test: &TestFile,
+        c: &Candidate,
+        obs: &Observed,
+    ) -> Result<Option<SubTestRecord>, ExecError> {
+        if !c.is_object_level() {
+            return Ok(None);
+        }
+        let Some(crossing) = test.step.iter().find(|s| s.role == StepRole::Crossing) else { return Ok(None) };
+        let mut names = vf_core::dsl::placeholders(&crossing.path).unwrap_or_default();
+        for v in crossing.query.values() {
+            names.extend(vf_core::dsl::placeholders(v).unwrap_or_default());
+        }
+        let reason = if names.is_empty() {
+            "the crossing request names no object ID (collection read)".to_string()
+        } else if let Some(n) = names.iter().find(|n| obs.captured_by.get(*n) == Some(&c.attacker.principal)) {
+            format!("object ID \"{n}\" was in a response served to the attacker")
+        } else {
+            return Ok(None);
+        };
+        let e = self.ledger.append(
+            Kind::Subtest,
+            json!({"id": "std.id-source.capture", "limitation": Limitation::IdSourceUnknown, "result": SubTestResult::RuledOut, "reason": reason}),
+        )?;
+        Ok(Some(SubTestRecord {
+            id: "std.id-source.capture".into(),
+            origin: Origin::Library { name: "std".into(), version: "v0".into() },
+            kind: SubTestKind::PreconditionProbe,
+            limitation: Limitation::IdSourceUnknown,
+            status: SubTestStatus::Executed { result: SubTestResult::RuledOut, ledger_ref: e.hash },
+        }))
+    }
+
     fn evidence(
         &self,
         test: &TestFile,
@@ -730,15 +799,19 @@ fn resolve_json(v: &Value, b: &Bindings) -> Result<Value, vf_oracle::OracleError
     })
 }
 
-/// Captures from a JSON response. A missing path just isn't captured; using it later stops the run.
-fn capture(step: &Step, x: &Exchange, b: &mut Bindings) {
+/// Captures from a JSON response; returns the names captured. A missing path just isn't captured; using it
+/// later stops the run.
+fn capture(step: &Step, x: &Exchange, b: &mut Bindings) -> Vec<String> {
     if step.capture.is_empty() {
-        return;
+        return Vec::new();
     }
-    let Ok(doc) = serde_json::from_str::<Value>(&x.body) else { return };
+    let Ok(doc) = serde_json::from_str::<Value>(&x.body) else { return Vec::new() };
+    let mut got = Vec::new();
     for (name, path) in &step.capture {
         if let Some(v) = vf_core::jsonpath::parse(path).and_then(|p| vf_core::jsonpath::get(&doc, &p).cloned()) {
             b.values.insert(name.clone(), value_string(&v));
+            got.push(name.clone());
         }
     }
+    got
 }

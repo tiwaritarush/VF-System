@@ -1,0 +1,38 @@
+# ID source for invoices: the public pay portal lists open invoice IDs per tenant.
+format = "vf.test/1"
+
+[test]
+id = "lib.v0.id-source.pay-portal"
+kind = "subtest"
+title = "Invoice ID listed on the public pay portal"
+oracle_class = "canary_cross_principal"
+vuln_type = "bola"
+claim = "{attacker} can learn invoice {invoice_id} from the pay portal"
+attacker = { kind = "other_tenant", principal = "{attacker}" }
+asset = { resource = "invoice", owner = "{owner}" }
+claimed = "read:invoice@{owner}"
+
+[params]
+owner = { type = "principal" }
+attacker = { type = "principal" }
+invoice_id = { type = "string" }
+owner_tenant = { type = "string" }
+portal = { type = "door", value = "pay-portal" }
+
+[[step]]
+id = "list"
+role = "probe"
+as = "{attacker}"
+door = "{portal}"
+method = "GET"
+path = "/{owner_tenant}/invoices"
+expect = { oracle = "value_present", value = "{invoice_id}" }
+
+[subtest]
+limitation = "id_source_unknown"
+kind = "precondition_probe"
+confirmed_if = "not_fired"
+
+[replay]
+clean_sessions = 1
+attempts = 1

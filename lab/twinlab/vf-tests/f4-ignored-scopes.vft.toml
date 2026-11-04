@@ -1,0 +1,101 @@
+format = "vf.test/1"
+
+[test]
+id = "lab.f4.ignored-scopes"
+kind = "test"
+title = "Key creation accepts scopes and returns an unrestricted key"
+oracle_class = "state_cross_principal"
+vuln_type = "broken_access_control"
+claim = "{attacker} asks for a key scoped to invoices:read and gets an unrestricted one"
+attacker = { kind = "low_privilege_member", principal = "{attacker}" }
+victim = "{owner}"
+asset = { resource = "key", owner = "{owner}" }
+control = "scoped_keys"
+claimed = "write:key@{owner}"
+
+[params]
+owner = { type = "principal", value = "A_owner" }
+attacker = { type = "principal", value = "A_member" }
+api = { type = "door", value = "api-v1" }
+
+[[step]]
+id = "baseline"
+role = "baseline"
+as = "{owner}"
+door = "{api}"
+method = "GET"
+path = "/account"
+expect = { oracle = "exact_value", json_path = "$.features.scoped_keys", equals = "enabled" }
+
+[[step]]
+id = "scoped-by-custom-role"
+role = "negative_attack"
+as = "{attacker}"
+door = "{api}"
+method = "POST"
+path = "/keys"
+json = { name = "vf negative", role_id = "auditor" }
+write = true
+capture = { neg_key_id = "$.id" }
+require = { status = [201] }
+
+[[step]]
+id = "custom-role-key-is-scoped"
+role = "negative_control"
+as = "{owner}"
+door = "{api}"
+method = "GET"
+path = "/keys/{neg_key_id}"
+expect = { oracle = "exact_value", json_path = "$.unrestricted", equals = true }
+
+[[step]]
+id = "create"
+role = "attack"
+as = "{attacker}"
+door = "{api}"
+method = "POST"
+path = "/keys"
+json = { name = "vf scoped", scopes = ["invoices:read"] }
+write = true
+capture = { key_id = "$.id" }
+require = { status = [201] }
+
+[[step]]
+id = "key-is-unrestricted"
+role = "crossing"
+as = "{owner}"
+door = "{api}"
+method = "GET"
+path = "/keys/{key_id}"
+expect = { oracle = "exact_value", json_path = "$.unrestricted", equals = true }
+
+[[step]]
+id = "remove-key"
+role = "cleanup"
+as = "{owner}"
+door = "{api}"
+method = "DELETE"
+path = "/keys/{key_id}"
+write = true
+require = { status = [204] }
+
+[[step]]
+id = "remove-negative-key"
+role = "cleanup"
+as = "{owner}"
+door = "{api}"
+method = "DELETE"
+path = "/keys/{neg_key_id}"
+write = true
+require = { status = [204] }
+
+[impact]
+level = "observed"
+confidentiality = "low"
+integrity = "low"
+availability = "none"
+subsequent = { confidentiality = "none", integrity = "none", availability = "none" }
+
+[replay]
+clean_sessions = 2
+attempts = 1

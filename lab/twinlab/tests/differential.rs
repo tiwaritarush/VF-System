@@ -67,6 +67,23 @@ fn corpus() -> Vec<Step> {
         step("GET", "/docs/roles", None, None),
         step("GET", "/api/v1/projects/prj_b_public", Some("A_member"), None),
         step("GET", "/api/v1/invoices", Some("not-a-user"), None),
+        step("POST", "/api/v1/projects", Some("A_admin"), Some(json!({"name": "new", "members": ["A_member"]}))),
+        step("POST", "/api/v1/projects", Some("A_member"), Some(json!({"name": "nope"}))),
+        step("POST", "/api/v1/projects", Some("A_admin"), Some(json!({"name": "x", "members": ["B_member"]}))),
+        step("DELETE", "/api/v1/events/evt_000000000000000000000000", Some("A_member"), None),
+        step("GET", "/api/v1/keys", Some("A_owner"), None),
+        step("GET", "/api/v1/keys", Some("A_member"), None),
+        step("GET", "/api/v1/keys/key_seed_a", Some("A_admin"), None),
+        step("GET", "/api/v1/keys/key_seed_a", Some("B_owner"), None),
+        step("DELETE", "/api/v1/keys/key_missing", Some("A_owner"), None),
+        step("PUT", "/api/v1/webhooks/wh_a/secret", Some("A_member"), Some(json!({"signing_secret": "s"}))),
+        step("PUT", "/api/v1/webhooks/wh_a/secret", Some("A_admin"), Some(json!({"signing_secret": "s"}))),
+        step("GET", "/api/v1/users/A_member", Some("A_admin"), None),
+        step("GET", "/api/v1/users/B_member", Some("A_admin"), None),
+        step("PUT", "/api/v1/users/A_member2/role", Some("A_admin"), Some(json!({"role": "admin"}))),
+        step("PUT", "/api/v1/users/A_member2/role", Some("A_owner"), Some(json!({"role": "member"}))),
+        step("GET", "/api/v1/me", Some("vfk_seed_a_owner_minted_member"), None),
+        step("GET", "/api/v1/invoices", Some("vfk_seed_a_owner_minted_member"), None),
     ]
 }
 
