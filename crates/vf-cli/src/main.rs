@@ -36,6 +36,9 @@ enum Cmd {
     /// Ledger tools.
     #[command(subcommand)]
     Ledger(LedgerCmd),
+    /// Credentials in the OS keychain (`--vault keychain` elsewhere).
+    #[command(subcommand)]
+    Vault(VaultCmd),
     /// Durable campaigns: a job queue that survives restarts.
     #[command(subcommand)]
     Campaign(CampaignCmd),
@@ -80,6 +83,7 @@ struct Target {
     /// Trust file with the public keys allowed to sign scopes.
     #[arg(long)]
     trusted: PathBuf,
+    /// A vault file, or `keychain` for the OS keychain.
     #[arg(long)]
     vault: PathBuf,
     /// Ledger file to create (default: .vf/ledgers/<scope>-<time>.jsonl).
@@ -421,6 +425,88 @@ fn campaign(cmd: CampaignCmd) -> Result<String, Fail> {
     }
 }
 
+/// `--vault keychain` uses the OS keychain; anything else is a vault file.
+fn load_vault(p: &Path, env: vf_core::scope::Environment) -> Result<std::sync::Arc<dyn vf_http::Vault>, Fail> {
+    if p.as_os_str() == "keychain" {
+        return Ok(std::sync::Arc::new(vf_http::KeychainVault::new()));
+    }
+    Ok(std::sync::Arc::new(vf_http::FileVault::load(p, env).map_err(|e| Fail(e.to_string(), 1))?))
+}
+
+#[derive(Subcommand)]
+enum VaultCmd {
+    /// Store one credential in the OS keychain. The secret is read from stdin, never from arguments.
+    Put {
+        /// e.g. vf://acme-prod/B_member
+        vault_ref: String,
+        #[arg(long, value_parser = ["bearer", "cookie", "basic"])]
+        kind: String,
+        /// For basic auth: the user name (the password comes from stdin).
+        #[arg(long)]
+        user: Option<String>,
+    },
+    /// Copy every credential from a vault file into the OS keychain.
+    Import { file: PathBuf },
+    /// Remove one credential from the OS keychain.
+    Rm { vault_ref: String },
+    /// Say whether the keychain has a credential for each principal in a scope (never prints secrets).
+    Check {
+        #[arg(long)]
+        scope: PathBuf,
+    },
+}
+
+fn vault(cmd: VaultCmd) -> Result<String, Fail> {
+    let k = vf_http::KeychainVault::new();
+    let kerr = |e: vf_http::KeychainError| Fail(e.to_string(), 1);
+    match cmd {
+        VaultCmd::Put { vault_ref, kind, user } => {
+            let mut secret = String::new();
+            std::io::stdin().read_line(&mut secret).map_err(|e| Fail(e.to_string(), 2))?;
+            let secret = secret.trim_end_matches(['\n', '\r']).to_string();
+            if secret.is_empty() {
+                return Err(Fail("no secret on stdin".into(), 2));
+            }
+            let c = match (kind.as_str(), user) {
+                ("bearer", _) => vf_http::Credential::Bearer(secret),
+                ("cookie", _) => vf_http::Credential::Cookie(secret),
+                ("basic", Some(user)) => vf_http::Credential::Basic { user, password: secret },
+                _ => return Err(Fail("--kind basic needs --user".into(), 2)),
+            };
+            k.store(&vault_ref, &c).map_err(kerr)?;
+            Ok(format!("stored {vault_ref} in the OS keychain"))
+        }
+        VaultCmd::Import { file } => {
+            let f =
+                vf_http::FileVault::parse(&read(&file)?).map_err(|e| Fail(format!("{}: {e}", file.display()), 1))?;
+            let mut n = 0;
+            for (r, c) in f.entries() {
+                k.store(r, c).map_err(kerr)?;
+                n += 1;
+            }
+            Ok(format!("imported {n} credentials into the OS keychain"))
+        }
+        VaultCmd::Rm { vault_ref } => {
+            k.delete(&vault_ref).map_err(kerr)?;
+            Ok(format!("removed {vault_ref}"))
+        }
+        VaultCmd::Check { scope } => {
+            let s = load_scope(&scope)?;
+            let mut out = String::new();
+            for p in &s.principal {
+                let Some(r) = &p.auth.vault_ref else { continue };
+                let state = match k.read(r) {
+                    Ok(Some(_)) => "present",
+                    Ok(None) => "MISSING",
+                    Err(_) => "unreadable",
+                };
+                out.push_str(&format!("{:<16} {r:<40} {state}\n", p.name));
+            }
+            Ok(out.trim_end().to_string())
+        }
+    }
+}
+
 /// Verify the scope's signature against the trust file, then load and validate it.
 fn signed_scope(scope: &Path, trusted: &Path) -> Result<ScopeFile, Fail> {
     let bytes = io(std::fs::read(scope), scope)?;
@@ -455,11 +541,10 @@ fn bus(cmd: BusCmd) -> Result<String, Fail> {
     match cmd {
         BusCmd::ImportHar { har, scope, trusted, vault, db } => {
             let scope = signed_scope(&scope, &trusted)?;
-            let vault =
-                vf_http::FileVault::load(&vault, scope.scope.environment).map_err(|e| Fail(e.to_string(), 1))?;
+            let vault = load_vault(&vault, scope.scope.environment)?;
             let mut h = open_history(&db)?;
-            let r =
-                vf_bus::har::import_har(&read(&har)?, &scope, &vault, &mut h).map_err(|e| Fail(e.to_string(), 1))?;
+            let r = vf_bus::har::import_har(&read(&har)?, &scope, vault.as_ref(), &mut h)
+                .map_err(|e| Fail(e.to_string(), 1))?;
             Ok(format!(
                 "imported {} (unattributed {}), skipped {} out of scope and {} unreadable; credentials dropped\nhistory: {}",
                 r.imported,
@@ -501,9 +586,7 @@ fn bus(cmd: BusCmd) -> Result<String, Fail> {
         BusCmd::Proxy { listen, db, ca_dir, no_https, target_root, target } => {
             let l = live(&target)?;
             let scope = l.kernel.scope().clone();
-            let vault: std::sync::Arc<dyn vf_http::Vault> = std::sync::Arc::new(
-                vf_http::FileVault::load(&target.vault, scope.scope.environment).map_err(|e| Fail(e.to_string(), 1))?,
-            );
+            let vault = load_vault(&target.vault, scope.scope.environment)?;
             let client = if target_root.is_empty() {
                 l.client
             } else {
@@ -596,10 +679,10 @@ fn bus(cmd: BusCmd) -> Result<String, Fail> {
 fn live(t: &Target) -> Result<Live, Fail> {
     let scope = signed_scope(&t.scope, &t.trusted)?;
     let env = scope.scope.environment;
-    let vault = vf_http::FileVault::load(&t.vault, env).map_err(|e| Fail(e.to_string(), 1))?;
+    let vault = load_vault(&t.vault, env)?;
     let mut kernel = vf_policy::Kernel::new(scope.clone());
     kernel.arm(chrono::Utc::now(), t.arm_hours).map_err(|e| Fail(format!("arming: {e}"), 1))?;
-    let client = vf_http::Client::new(scope.clone(), std::sync::Arc::new(vault)).map_err(|e| Fail(e.to_string(), 2))?;
+    let client = vf_http::Client::new(scope.clone(), vault).map_err(|e| Fail(e.to_string(), 2))?;
     let now = chrono::Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
     let ledger_path =
         t.ledger.clone().unwrap_or_else(|| PathBuf::from(format!(".vf/ledgers/{}-{now}.jsonl", scope.scope.id)));
@@ -784,6 +867,7 @@ fn run(cli: Cli) -> Result<String, Fail> {
         },
         Cmd::Bus(cmd) => bus(cmd),
         Cmd::Campaign(cmd) => campaign(cmd),
+        Cmd::Vault(cmd) => vault(cmd),
         Cmd::Episodes { file } => {
             let eps = vf_brain::read_all(&file).map_err(|e| Fail(format!("{}: {e}", file.display()), 1))?;
             let mut by_kind = std::collections::BTreeMap::<&str, usize>::new();

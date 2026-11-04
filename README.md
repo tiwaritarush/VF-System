@@ -30,7 +30,9 @@ The **Traffic Bus core** is in: an HTTP history indexed by principal, door, reso
 
 Campaigns are **durable** (`vf campaign add-suite | add | run | status`): jobs live in SQLite, a finished job is never re-run, and a job interrupted by a crash is held until you `--resume` it, because its cleanup never ran.
 
-Still to build for Phase 1: the OS keychain vault. The rest of the exit check, "known lab BOLAs verified" on crAPI, VAmPI and Juice Shop, needs DSL tests for those apps.
+Credentials can live in the **OS keychain** (`vf vault put | import | check | rm`, then `--vault keychain`): macOS Keychain, Windows Credential Manager, or the Linux kernel keyring. Secrets are read from stdin, never from arguments, and `check` never prints them.
+
+Phase 1 is built except for what needs outside inputs: known-BOLA tests on crAPI, VAmPI and Juice Shop (those apps aren't runnable in the build sandbox), and the `ldbb` comparison (not in this repository). See [docs/STATUS.md](docs/STATUS.md). The rest of the exit check, "known lab BOLAs verified" on crAPI, VAmPI and Juice Shop, needs DSL tests for those apps.
 
 ## Layout
 

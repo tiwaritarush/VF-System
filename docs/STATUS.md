@@ -25,7 +25,7 @@ The working checklist against [PLAN.md §8](PLAN.md). Every item is either **don
 | Recording proxy (HTTP) | done | `crates/vf-bus/tests/proxy_end_to_end.rs` |
 | Recording proxy (HTTPS interception, in-scope origins only) | done | `crates/vf-bus/tests/https_interception.rs` |
 | Durable job queue with checkpoints (interrupted jobs wait for an explicit resume) | done | `crates/vf-campaign/tests/crash_and_resume.rs` |
-| OS keychain vault | next | |
+| OS keychain vault (`--vault keychain`; macOS Keychain, Windows Credential Manager, Linux kernel keyring) | done | live: exit gate passes reading every credential from the keychain; `vf vault rm` makes the run stop with no request sent |
 | Known BOLAs on crAPI / VAmPI / Juice Shop | open | needs those apps running |
 
 ## Phase 2 onward

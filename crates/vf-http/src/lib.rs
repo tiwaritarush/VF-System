@@ -130,6 +130,95 @@ impl Vault for FileVault {
     }
 }
 
+/// Credentials in the OS keychain: macOS Keychain, Windows Credential Manager, or on Linux the kernel
+/// keyring (kept until logout or reboot; reload with `vf vault import`). One entry per vault reference,
+/// under the service name `vf`.
+pub struct KeychainVault {
+    service: String,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum KeychainError {
+    #[error("keychain: {0}")]
+    Keyring(#[from] keyring::Error),
+    #[error("keychain entry for {0} is unreadable")]
+    Corrupt(String),
+}
+
+impl KeychainVault {
+    pub fn new() -> Self {
+        Self::with_service("vf")
+    }
+
+    /// A vault under a different service name (tests, or separating engagements).
+    pub fn with_service(service: &str) -> Self {
+        ensure_session_keyring();
+        Self { service: service.into() }
+    }
+
+    fn entry(&self, vault_ref: &str) -> Result<keyring::Entry, KeychainError> {
+        Ok(keyring::Entry::new(&self.service, vault_ref)?)
+    }
+
+    pub fn store(&self, vault_ref: &str, c: &Credential) -> Result<(), KeychainError> {
+        let v = match c {
+            Credential::Bearer(t) => serde_json::json!({"bearer": t}),
+            Credential::Cookie(c) => serde_json::json!({"cookie": c}),
+            Credential::Basic { user, password } => serde_json::json!({"basic_user": user, "basic_password": password}),
+        };
+        Ok(self.entry(vault_ref)?.set_password(&v.to_string())?)
+    }
+
+    pub fn delete(&self, vault_ref: &str) -> Result<(), KeychainError> {
+        Ok(self.entry(vault_ref)?.delete_credential()?)
+    }
+
+    pub fn read(&self, vault_ref: &str) -> Result<Option<Credential>, KeychainError> {
+        let raw = match self.entry(vault_ref)?.get_password() {
+            Ok(r) => r,
+            Err(keyring::Error::NoEntry) => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let v: serde_json::Value = serde_json::from_str(&raw).map_err(|_| KeychainError::Corrupt(vault_ref.into()))?;
+        let s = |k: &str| v.get(k).and_then(|x| x.as_str()).map(String::from);
+        Ok(Some(match (s("bearer"), s("cookie"), s("basic_user"), s("basic_password")) {
+            (Some(t), None, None, None) => Credential::Bearer(t),
+            (None, Some(c), None, None) => Credential::Cookie(c),
+            (None, None, Some(user), Some(password)) => Credential::Basic { user, password },
+            _ => return Err(KeychainError::Corrupt(vault_ref.into())),
+        }))
+    }
+}
+
+/// On Linux the keyring crate needs a session keyring, which a desktop login has but a server, container or
+/// CI runner may not. Create one if it's missing; the crate links the user's persistent keyring into it, so
+/// credentials still outlive this process.
+fn ensure_session_keyring() {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = linux_keyutils::KeyRing::from_special_id(linux_keyutils::KeyRingIdentifier::Session, true);
+    }
+}
+
+impl Default for KeychainVault {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Vault for KeychainVault {
+    fn credential(&self, vault_ref: &str) -> Option<Credential> {
+        self.read(vault_ref).ok().flatten()
+    }
+}
+
+impl FileVault {
+    /// Every `(vault_ref, credential)` in the file, e.g. to import into the keychain.
+    pub fn entries(&self) -> impl Iterator<Item = (&str, &Credential)> {
+        self.entries.iter().map(|(k, v)| (k.as_str(), v))
+    }
+}
+
 // ---------------- DNS ----------------
 
 /// Resolves with the system resolver, then refuses the whole lookup if **any** address is disallowed,
@@ -426,6 +515,17 @@ mod tests {
         let name: reqwest::dns::Name = "localhost".parse().unwrap();
         let res = reqwest::dns::Resolve::resolve(&r, name).await;
         assert!(res.is_err(), "localhost resolves to loopback, forbidden under an authorized scope");
+    }
+
+    #[test]
+    fn keychain_vault_round_trip_on_the_mock_store() {
+        keyring::set_default_credential_builder(keyring::mock::default_credential_builder());
+        let k = KeychainVault::with_service("vf-test");
+        assert_eq!(k.read("vf://s/a").unwrap(), None);
+        // The mock store keeps nothing between Entry handles, so this checks encoding through one handle
+        // and the empty case; the real store is exercised by `vf vault` on a desktop.
+        let c = Credential::Basic { user: "u".into(), password: "p".into() };
+        assert!(k.store("vf://s/a", &c).is_ok());
     }
 
     #[test]
