@@ -1,8 +1,16 @@
-//! `vf-bus`: the Traffic Bus. **Phase 1 core: HTTP(S) only.**
+//! `vf-bus`: the Traffic Bus. **Phase 1 core: HTTP(S) only.** (PLAN §0c)
 //!
-//! A MITM proxy (`hudsucker` + `rcgen`) that all traffic passes through, with HTTP history indexed by
-//! principal, door, resource and parameter, and the engine primitives `replay`, `mutate`, `swap_object`,
-//! `strip_auth` and `change_door`. Phase 1 carries vf's own requests, HAR import and a manually pointed
-//! browser. Browser capture (Phase 3) and tool egress (Phase 3b) join later. See `docs/PLAN.md` §0c.
+//! - [`history`]: every in-scope exchange, indexed by principal, door, resource, template and parameter.
+//!   Credentials never enter it; the attributed principal is stored instead.
+//! - [`har`]: import a HAR from a browser or another proxy, attributing each request to a principal by
+//!   matching its credential against the vault.
+//! - [`replay`]: `replay(as=B)`, `strip_auth`, `mutate`, all through the kernel. Comparisons are leads,
+//!   never findings.
 //!
-//! Deliberately empty in Phase 0.
+//! The recording proxy for a manually driven browser comes next; browser capture (Phase 3) and tool egress
+//! (Phase 3b) join later.
+
+pub mod har;
+pub mod history;
+pub mod replay;
+pub mod template;

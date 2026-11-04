@@ -18,6 +18,7 @@ vf-http = { path = "crates/vf-http" }
 vf-oracle = { path = "crates/vf-oracle" }
 vf-exec = { path = "crates/vf-exec" }
 vf-brain = { path = "crates/vf-brain" }
+vf-bus = { path = "crates/vf-bus" }
 twinlab = { path = "lab/twinlab" }
 
 serde = { version = "1.0", features = ["derive"] }
@@ -36,6 +37,8 @@ axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "time"] }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
+rusqlite = { version = "0.41", features = ["bundled"] }
+base64 = "0.22"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2"] }
 
 [workspace.lints.rust]

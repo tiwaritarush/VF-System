@@ -26,7 +26,9 @@ The verifier runs end to end: a DSL test goes through the kernel and the HTTP cl
 
 Every run also writes an **episode** (`vf.episode/1`: context features, options, choice, propensity, outcome tied to its ledger entry, cost): what the Brain will learn from.
 
-Still to build for Phase 1: the Traffic Bus (`vf-bus`: proxy, HAR import), the durable job queue, and the OS keychain vault. The rest of the exit check, "known lab BOLAs verified" on crAPI, VAmPI and Juice Shop, needs DSL tests for those apps.
+The **Traffic Bus core** is in: an HTTP history indexed by principal, door, resource, template and parameter; HAR import that attributes each request to a principal by matching its credential against the vault and then drops the credential; and `replay` / `strip_auth` / `mutate` through the kernel. A replay comparison is a lead, never a finding.
+
+Still to build for Phase 1: the recording proxy for a manually driven browser, the durable job queue, and the OS keychain vault. The rest of the exit check, "known lab BOLAs verified" on crAPI, VAmPI and Juice Shop, needs DSL tests for those apps.
 
 ## Layout
 
@@ -39,8 +41,9 @@ crates/
   vf-ledger   append-only hash-chained JSONL ledger
   vf-http     the only HTTP client: ArmedRequest only, vault credentials, checked DNS, no redirects
   vf-exec     runs a DSL test: sessions, canaries, oracles, sub-tests, EvidenceSet, gates, ledger
-  vf-cli      the `vf` binary: validate, gates, run, suite, scope, ledger
-  vf-bus      Phase 1 (placeholder)
+  vf-cli      the `vf` binary: validate, gates, run, suite, bus, episodes, scope, ledger
+  vf-bus      Traffic Bus: history (SQLite), HAR import with attribution, replay/strip_auth/mutate
+  vf-brain    episode log (what the Brain learns from)
 lab/
   twinlab     twin app: --variant vulnerable | fixed; vf-tests/ is the exit-gate suite
   lab.sh      one-command lab, prepare (signed scopes + vault), exit-gate

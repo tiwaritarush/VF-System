@@ -36,6 +36,9 @@ enum Cmd {
     /// Ledger tools.
     #[command(subcommand)]
     Ledger(LedgerCmd),
+    /// The Traffic Bus: HTTP history, HAR import, replay through the kernel.
+    #[command(subcommand)]
+    Bus(BusCmd),
     /// Validate an episode log and summarize it.
     Episodes { file: PathBuf },
     /// Run one vf test against a live target under a signed scope, and print what the gates decided.
@@ -195,12 +198,184 @@ struct Live {
     nonce: String,
 }
 
+#[derive(Subcommand)]
+enum BusCmd {
+    /// Import a HAR: attribute each in-scope request to a principal via the vault, drop credentials.
+    ImportHar {
+        har: PathBuf,
+        #[arg(long)]
+        scope: PathBuf,
+        #[arg(long)]
+        trusted: PathBuf,
+        #[arg(long)]
+        vault: PathBuf,
+        #[arg(long, default_value = ".vf/history.sqlite")]
+        db: PathBuf,
+    },
+    /// List history, optionally filtered.
+    List {
+        #[arg(long, default_value = ".vf/history.sqlite")]
+        db: PathBuf,
+        #[arg(long)]
+        principal: Option<String>,
+        #[arg(long)]
+        door: Option<String>,
+        #[arg(long)]
+        resource: Option<String>,
+        #[arg(long)]
+        template: Option<String>,
+        /// Only exchanges that carried this parameter.
+        #[arg(long)]
+        param: Option<String>,
+    },
+    /// Show one exchange.
+    Show {
+        id: i64,
+        #[arg(long, default_value = ".vf/history.sqlite")]
+        db: PathBuf,
+    },
+    /// Replay an exchange as another principal (or `anonymous`), optionally mutated. Prints a lead,
+    /// never a finding.
+    Replay {
+        id: i64,
+        #[arg(long = "as")]
+        as_principal: String,
+        /// Set a query parameter: name=value (repeatable).
+        #[arg(long = "query")]
+        queries: Vec<String>,
+        /// Set a JSON body field: name=<json> (repeatable), e.g. amount=-1 or role="admin".
+        #[arg(long = "body")]
+        bodies: Vec<String>,
+        #[arg(long, default_value = ".vf/history.sqlite")]
+        db: PathBuf,
+        #[command(flatten)]
+        target: Target,
+    },
+}
+
+/// Verify the scope's signature against the trust file, then load and validate it.
+fn signed_scope(scope: &Path, trusted: &Path) -> Result<ScopeFile, Fail> {
+    let bytes = io(std::fs::read(scope), scope)?;
+    let sig = read(&sig_path(scope))?;
+    let keys = signing::parse_trusted(&read(trusted)?);
+    signing::verify(&bytes, &sig, &keys).map_err(|e| Fail(format!("{}: {e}", scope.display()), 1))?;
+    load_scope(scope)
+}
+
+fn open_history(db: &Path) -> Result<vf_bus::history::History, Fail> {
+    if let Some(dir) = db.parent().filter(|d| !d.as_os_str().is_empty()) {
+        io(std::fs::create_dir_all(dir), dir)?;
+    }
+    vf_bus::history::History::open(db).map_err(|e| Fail(e.to_string(), 2))
+}
+
+fn row(x: &vf_bus::history::Exchange) -> String {
+    format!(
+        "{:>5}  {:<7} {:<6} {:<15} {:<8} {:<9} {:>3}  {}",
+        x.id,
+        x.source,
+        x.method,
+        x.principal.as_deref().unwrap_or("?"),
+        x.door.as_deref().unwrap_or("-"),
+        x.resource.as_deref().unwrap_or("-"),
+        x.status,
+        x.template
+    )
+}
+
+fn bus(cmd: BusCmd) -> Result<String, Fail> {
+    match cmd {
+        BusCmd::ImportHar { har, scope, trusted, vault, db } => {
+            let scope = signed_scope(&scope, &trusted)?;
+            let vault =
+                vf_http::FileVault::load(&vault, scope.scope.environment).map_err(|e| Fail(e.to_string(), 1))?;
+            let mut h = open_history(&db)?;
+            let r =
+                vf_bus::har::import_har(&read(&har)?, &scope, &vault, &mut h).map_err(|e| Fail(e.to_string(), 1))?;
+            Ok(format!(
+                "imported {} (unattributed {}), skipped {} out of scope and {} unreadable; credentials dropped\nhistory: {}",
+                r.imported,
+                r.unattributed,
+                r.out_of_scope,
+                r.skipped,
+                db.display()
+            ))
+        }
+        BusCmd::List { db, principal, door, resource, template, param } => {
+            let h = open_history(&db)?;
+            let f = vf_bus::history::Filter { principal, door, resource, template, param };
+            let rows = h.query(&f).map_err(|e| Fail(e.to_string(), 2))?;
+            let mut out = format!(
+                "{:>5}  {:<7} {:<6} {:<15} {:<8} {:<9} {:>3}  template",
+                "id", "source", "method", "principal", "door", "resource", "st"
+            );
+            for x in &rows {
+                out.push('\n');
+                out.push_str(&row(x));
+            }
+            Ok(out)
+        }
+        BusCmd::Show { id, db } => {
+            let h = open_history(&db)?;
+            let x = h.get(id).map_err(|e| Fail(e.to_string(), 1))?;
+            let params = h.params(id).map_err(|e| Fail(e.to_string(), 2))?;
+            let mut out = format!("{}\n{} {}\n", row(&x), x.method, x.url);
+            for (k, v) in &x.req_headers {
+                out.push_str(&format!("  > {k}: {v}\n"));
+            }
+            for p in &params {
+                out.push_str(&format!("  param {}:{} = {}\n", p.location, p.name, p.value));
+            }
+            out.push_str(&format!("  < {} ({} bytes, sha256 {})\n", x.status, x.resp_body.len(), x.resp_sha256));
+            out.push_str(&String::from_utf8_lossy(&x.resp_body[..x.resp_body.len().min(2000)]));
+            Ok(out)
+        }
+        BusCmd::Replay { id, as_principal, queries, bodies, db, target } => {
+            let mut mutations = Vec::new();
+            for q in &queries {
+                let (k, v) = q.split_once('=').ok_or_else(|| Fail(format!("--query {q}: expected name=value"), 2))?;
+                mutations.push(vf_bus::replay::Mutation::Query { name: k.into(), value: v.into() });
+            }
+            for b in &bodies {
+                let (k, v) = b.split_once('=').ok_or_else(|| Fail(format!("--body {b}: expected name=<json>"), 2))?;
+                let value = serde_json::from_str(v).map_err(|e| Fail(format!("--body {b}: {e}"), 2))?;
+                mutations.push(vf_bus::replay::Mutation::Body { name: k.into(), value });
+            }
+            let mut l = live(&target)?;
+            let scope = l.kernel.scope().clone();
+            let mut h = open_history(&db)?;
+            let r = runtime()?
+                .block_on(async {
+                    let mut rp = vf_bus::replay::Replayer {
+                        kernel: &mut l.kernel,
+                        client: &mut l.client,
+                        ledger: &mut l.ledger,
+                        history: &mut h,
+                        scope: &scope,
+                    };
+                    rp.replay(id, &as_principal, &mutations, l.approver.as_mut()).await
+                })
+                .map_err(|e| Fail(e.to_string(), 1))?;
+            let c = &r.comparison;
+            Ok(format!(
+                "original {}\nreplay   {}\nlead: {} (status {} -> {}, {} -> {} bytes, {} shared values)\n\
+                 This is a lead, not a finding: prove it with a vf test (oracles + gates).\nledger: {}",
+                row(&r.original),
+                row(&r.replayed),
+                c.lead(),
+                r.original.status,
+                r.replayed.status,
+                c.original_len,
+                c.replay_len,
+                c.shared_values.len(),
+                l.ledger_path.display()
+            ))
+        }
+    }
+}
+
 fn live(t: &Target) -> Result<Live, Fail> {
-    let bytes = io(std::fs::read(&t.scope), &t.scope)?;
-    let sig = read(&sig_path(&t.scope))?;
-    let keys = signing::parse_trusted(&read(&t.trusted)?);
-    signing::verify(&bytes, &sig, &keys).map_err(|e| Fail(format!("{}: {e}", t.scope.display()), 1))?;
-    let scope = load_scope(&t.scope)?;
+    let scope = signed_scope(&t.scope, &t.trusted)?;
     let env = scope.scope.environment;
     let vault = vf_http::FileVault::load(&t.vault, env).map_err(|e| Fail(e.to_string(), 1))?;
     let mut kernel = vf_policy::Kernel::new(scope.clone());
@@ -388,6 +563,7 @@ fn run(cli: Cli) -> Result<String, Fail> {
                 Ok(format!("ok: signed by {signer}; scope \"{}\" is valid", s.scope.id))
             }
         },
+        Cmd::Bus(cmd) => bus(cmd),
         Cmd::Episodes { file } => {
             let eps = vf_brain::read_all(&file).map_err(|e| Fail(format!("{}: {e}", file.display()), 1))?;
             let mut by_kind = std::collections::BTreeMap::<&str, usize>::new();

@@ -92,6 +92,37 @@ impl Approval {
     }
 }
 
+/// Decides whether a write may go ahead. The kernel asks for every state-changing request.
+pub trait Approver {
+    /// Return who approved, or `None` to refuse.
+    fn approve(&mut self, intent: &RequestIntent, digest: &str) -> Option<String>;
+    /// Lab-only approvers are refused under an `authorized` scope.
+    fn lab_only(&self) -> bool {
+        false
+    }
+}
+
+/// Approves every write. Only usable with a `lab` scope: the executor refuses it otherwise.
+pub struct LabAutoApprove;
+
+impl Approver for LabAutoApprove {
+    fn approve(&mut self, _: &RequestIntent, _: &str) -> Option<String> {
+        Some("operator (lab auto-approve)".into())
+    }
+    fn lab_only(&self) -> bool {
+        true
+    }
+}
+
+/// Refuses every write.
+pub struct DenyWrites;
+
+impl Approver for DenyWrites {
+    fn approve(&mut self, _: &RequestIntent, _: &str) -> Option<String> {
+        None
+    }
+}
+
 /// A request the kernel authorized. Private fields and no public constructor: `vf-http` accepts only this.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArmedRequest {
