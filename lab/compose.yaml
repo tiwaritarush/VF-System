@@ -3,16 +3,19 @@
 name: vf-lab
 
 services:
+  # The twins share the host's network so their webhook deliveries reach vf's own listener on the host's
+  # loopback (127.0.0.1:9911, the Infrastructure Kit), the way a real target reaches a public receiver.
+  # They still bind 127.0.0.1 only. Host networking needs Linux (or Docker Desktop with host networking on).
   twinlab-vulnerable:
     build: { context: .., dockerfile: lab/twinlab/Dockerfile }
     image: vf/twinlab:dev
-    command: ["--variant", "vulnerable"]
-    ports: ["127.0.0.1:8081:8080"]
+    network_mode: host
+    command: ["--variant", "vulnerable", "--bind", "127.0.0.1", "--port", "8081"]
 
   twinlab-fixed:
     image: vf/twinlab:dev
-    command: ["--variant", "fixed"]
-    ports: ["127.0.0.1:8082:8080"]
+    network_mode: host
+    command: ["--variant", "fixed", "--bind", "127.0.0.1", "--port", "8082"]
     depends_on: [twinlab-vulnerable]
 
   # Third-party apps (recall, not twin precision). Built from source at pinned commits.

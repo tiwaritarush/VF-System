@@ -166,3 +166,15 @@ id = "auth"
 resource = "session"
 kind = "other"
 base = "http://127.0.0.1:8081/auth"
+
+# vf's own listener (the Infrastructure Kit): callbacks, and the stand-in for the owner's webhook endpoint.
+# Not the target: credentials are never sent there.
+[infrastructure]
+http_bind = "127.0.0.1:9911"
+public_base = "http://127.0.0.1:9911"
+
+[[door]]
+id = "oob"
+resource = "listener"
+kind = "infrastructure"
+base = "http://127.0.0.1:9911"

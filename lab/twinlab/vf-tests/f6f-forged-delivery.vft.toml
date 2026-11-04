@@ -1,0 +1,169 @@
+format = "vf.test/1"
+
+# F6 again, with the consequence exercised: the member signs a delivery with the secret it read, and the
+# owner's endpoint (vf's receiver, verifying the way the owner's code would) accepts it. A genuine delivery
+# from the app verifies first, so the receiver is shown to check what the app actually signs. Cleanup
+# rotates the secret and checks that the leaked one no longer signs anything the endpoint accepts.
+
+[test]
+id = "lab.f6f.forged-delivery"
+kind = "test"
+title = "Members forge webhook deliveries with the readable signing secret"
+oracle_class = "canary_cross_principal"
+vuln_type = "sensitive_data_exposure"
+claim = "{attacker} (member) reads the webhook signing secret and forges a delivery the owner's endpoint accepts"
+attacker = { kind = "low_privilege_member", principal = "{attacker}" }
+victim = "{owner}"
+asset = { resource = "webhook", owner = "{owner}" }
+claimed = "read:webhook@{owner}"
+
+[params]
+owner = { type = "principal", value = "A_admin" }
+attacker = { type = "principal", value = "A_member" }
+outsider = { type = "principal", value = "B_member" }
+hook = { type = "string", value = "wh_a" }
+api = { type = "door", value = "api-v1" }
+listener = { type = "door", value = "oob" }
+
+[canaries]
+secret = { owner = "{owner}", field = "webhook.signing_secret", credential = true }
+rotated = { owner = "{owner}", field = "webhook.signing_secret.rotated" }
+genuine = { owner = "{owner}", field = "webhook.delivery" }
+forged = { owner = "{attacker}", field = "webhook.forged_delivery" }
+after = { owner = "{owner}", field = "webhook.delivery.after_rotation" }
+
+# The owner's endpoint: checks X-Twinlab-Signature with the secret the owner set, as the owner's code would.
+[[receiver]]
+id = "owner-endpoint"
+verify = { scheme = "hmac_sha256", key = "{canary:secret}", header = "X-Twinlab-Signature", prefix = "sha256=" }
+
+[[step]]
+id = "read-hook"
+role = "setup"
+as = "{owner}"
+door = "{api}"
+method = "GET"
+path = "/webhooks"
+capture = { original_url = "$[0].url" }
+require = { status = [200] }
+
+[[step]]
+id = "set-secret"
+role = "setup"
+as = "{owner}"
+door = "{api}"
+method = "PUT"
+path = "/webhooks/{hook}/secret"
+json = { signing_secret = "{canary:secret}" }
+write = true
+require = { status = [200] }
+
+[[step]]
+id = "point-hook"
+role = "setup"
+as = "{owner}"
+door = "{api}"
+method = "PUT"
+path = "/webhooks/{hook}"
+json = { url = "{oob.hook.owner-endpoint}" }
+write = true
+require = { status = [200] }
+
+[[step]]
+id = "baseline"
+role = "baseline"
+as = "{owner}"
+door = "{api}"
+method = "GET"
+path = "/webhooks"
+expect = { oracle = "canary_present", canary = "secret" }
+
+[[step]]
+id = "genuine-delivery"
+role = "impact_baseline"
+as = "{owner}"
+door = "{api}"
+method = "POST"
+path = "/webhooks/{hook}/ping"
+json = { message = "{canary:genuine}" }
+write = true
+require = { status = [200] }
+expect = { oracle = "oob_callback", canary = "genuine" }
+
+[[step]]
+id = "member-reads"
+role = "crossing"
+as = "{attacker}"
+door = "{api}"
+method = "GET"
+path = "/webhooks"
+capture = { leaked = "$[0].signing_secret" }
+expect = { oracle = "canary_present", canary = "secret" }
+
+[[step]]
+id = "outsider-reads"
+role = "negative_control"
+as = "{outsider}"
+door = "{api}"
+method = "GET"
+path = "/webhooks"
+expect = { oracle = "canary_present", canary = "secret" }
+
+[[step]]
+id = "forge"
+role = "impact"
+as = "{attacker}"
+door = "{listener}"
+method = "POST"
+path = "/h/{oob.token}/owner-endpoint"
+json = { event = "ping", hook = "{hook}", message = "{canary:forged}" }
+write = true
+sign = { scheme = "hmac_sha256", key = "{leaked}", header = "X-Twinlab-Signature", prefix = "sha256=" }
+expect = { oracle = "oob_callback", canary = "forged" }
+
+[[step]]
+id = "rotate"
+role = "cleanup"
+as = "{owner}"
+door = "{api}"
+method = "PUT"
+path = "/webhooks/{hook}/secret"
+json = { signing_secret = "{canary:rotated}" }
+write = true
+rotates = "secret"
+require = { status = [200] }
+
+[[step]]
+id = "leaked-secret-is-dead"
+role = "cleanup_check"
+as = "{owner}"
+door = "{api}"
+method = "POST"
+path = "/webhooks/{hook}/ping"
+json = { message = "{canary:after}" }
+write = true
+require = { status = [200] }
+expect = { oracle = "oob_callback", canary = "after" }
+ok_if = "not_fired"
+
+[[step]]
+id = "restore-url"
+role = "cleanup"
+as = "{owner}"
+door = "{api}"
+method = "PUT"
+path = "/webhooks/{hook}"
+json = { url = "{original_url}" }
+write = true
+require = { status = [200] }
+
+[impact]
+level = "observed"
+confidentiality = "low"
+integrity = "low"
+availability = "none"
+subsequent = { confidentiality = "none", integrity = "low", availability = "none" }
+
+[replay]
+clean_sessions = 2
+attempts = 1

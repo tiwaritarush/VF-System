@@ -29,9 +29,14 @@ async fn twin() -> u16 {
 async fn finished_jobs_survive_a_crash_and_interrupted_ones_wait_for_resume() {
     let dir = lab().join("vf-tests");
     let port = twin().await;
-    let scope =
-        ScopeFile::load(&std::fs::read_to_string(dir.join("scope.toml")).unwrap().replace("8081", &port.to_string()))
-            .unwrap();
+    let scope = ScopeFile::load(
+        &std::fs::read_to_string(dir.join("scope.toml"))
+            .unwrap()
+            .replace("8081", &port.to_string())
+            .replace("9911", &vf_infra::free_local_port().to_string()),
+    )
+    .unwrap();
+    let infra = vf_infra::Infra::start(scope.infrastructure.as_ref().unwrap()).await.unwrap();
     let mut vault = String::from("format = \"vf.vault/1\"\n");
     for p in &scope.principal {
         if let Some(r) = &p.auth.vault_ref {
@@ -73,7 +78,7 @@ async fn finished_jobs_survive_a_crash_and_interrupted_ones_wait_for_resume() {
 
     // First process: five jobs, then one more is claimed and the process "dies" mid-job.
     {
-        let mut exec = Executor::new(&mut kernel, &mut client, &mut ledger);
+        let mut exec = Executor::new(&mut kernel, &mut client, &mut ledger).with_infra(&infra);
         assert_eq!(work(&mut q, &mut exec, &mut LabAutoApprove, [3; 32], "p1", Some(5), &stop).await.unwrap(), 5);
     }
     let in_flight = q.claim().unwrap().unwrap().id;
@@ -83,7 +88,7 @@ async fn finished_jobs_survive_a_crash_and_interrupted_ones_wait_for_resume() {
     let mut q = Queue::open(&db, &scope.scope.id).unwrap();
     assert_eq!(q.recovered, vec![in_flight]);
     {
-        let mut exec = Executor::new(&mut kernel, &mut client, &mut ledger);
+        let mut exec = Executor::new(&mut kernel, &mut client, &mut ledger).with_infra(&infra);
         let ran = work(&mut q, &mut exec, &mut LabAutoApprove, [3; 32], "p2", None, &stop).await.unwrap();
         assert_eq!(ran, total - 6, "only the never-started jobs ran");
     }
@@ -93,20 +98,20 @@ async fn finished_jobs_survive_a_crash_and_interrupted_ones_wait_for_resume() {
     // The operator resumes it.
     assert_eq!(q.resume(&mut ledger).unwrap(), vec![in_flight]);
     {
-        let mut exec = Executor::new(&mut kernel, &mut client, &mut ledger);
+        let mut exec = Executor::new(&mut kernel, &mut client, &mut ledger).with_infra(&infra);
         assert_eq!(work(&mut q, &mut exec, &mut LabAutoApprove, [3; 32], "p3", None, &stop).await.unwrap(), 1);
     }
     let jobs = q.jobs().unwrap();
     assert!(jobs.iter().all(|j| j.state == JobState::Done), "{jobs:?}");
     let findings = jobs.iter().filter(|j| j.outcome.as_ref().unwrap()["outcome"] == "finding").count();
-    assert_eq!(findings, 10, "the same result as a clean run of the suite");
+    assert_eq!(findings, 11, "the same result as a clean run of the suite");
     assert_eq!(jobs.iter().find(|j| j.id == in_flight).unwrap().attempts, 2);
 
     // A third open finds nothing to do: finished work is never repeated.
     drop(q);
     let mut q = Queue::open(&db, &scope.scope.id).unwrap();
     assert!(q.recovered.is_empty());
-    let mut exec = Executor::new(&mut kernel, &mut client, &mut ledger);
+    let mut exec = Executor::new(&mut kernel, &mut client, &mut ledger).with_infra(&infra);
     assert_eq!(work(&mut q, &mut exec, &mut LabAutoApprove, [3; 32], "p4", None, &stop).await.unwrap(), 0);
     drop(exec);
     assert!(std::fs::read_to_string(&lp).unwrap().contains("cleanup was not verified"));

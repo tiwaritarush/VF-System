@@ -44,7 +44,7 @@ fn token(name: &str) -> String {
 fn triager_scope(port: u16) -> (ScopeFile, FileVault) {
     let mut text =
         std::fs::read_to_string(lab().join("vf-tests/scope.toml")).unwrap().replace("8081", &port.to_string());
-    text = text.replace("twinlab-vuln", "triager-lab");
+    text = text.replace("twinlab-vuln", "triager-lab").replace("9911", &vf_infra::free_local_port().to_string());
     for n in NAMES {
         text = text
             .replace(&format!("\nname = \"{n}\"\n"), &format!("\nname = \"tri_{n}\"\n"))
@@ -63,14 +63,22 @@ struct Run {
     kernel: Kernel,
     client: Client,
     ledger: Ledger,
+    /// Each party runs its own listener.
+    infra: vf_infra::Infra,
 }
 
-fn setup(scope: &ScopeFile, vault: FileVault, tag: &str) -> Run {
+async fn setup(scope: &ScopeFile, vault: FileVault, tag: &str) -> Run {
     let mut kernel = Kernel::new(scope.clone());
     kernel.arm(Utc::now(), 1).unwrap();
     let path = std::env::temp_dir().join(format!("vf-pcf-{}-{tag}.jsonl", std::process::id()));
     let _ = std::fs::remove_file(&path);
-    Run { kernel, client: Client::new(scope.clone(), Arc::new(vault)).unwrap(), ledger: Ledger::create(&path).unwrap() }
+    let infra = vf_infra::Infra::start(scope.infrastructure.as_ref().unwrap()).await.unwrap();
+    Run {
+        kernel,
+        client: Client::new(scope.clone(), Arc::new(vault)).unwrap(),
+        ledger: Ledger::create(&path).unwrap(),
+        infra,
+    }
 }
 
 #[tokio::test]
@@ -80,19 +88,22 @@ async fn every_finding_reproduces_for_someone_else_and_none_on_the_fixed_twin() 
 
     // 1. The operator's run: every suite case on the vulnerable twin, a bundle per finding.
     let vuln = twin(twinlab::Variant::Vulnerable).await;
-    let scope_text = std::fs::read_to_string(dir.join("scope.toml")).unwrap().replace("8081", &vuln.to_string());
+    let scope_text = std::fs::read_to_string(dir.join("scope.toml"))
+        .unwrap()
+        .replace("8081", &vuln.to_string())
+        .replace("9911", &vf_infra::free_local_port().to_string());
     let scope = ScopeFile::load(&scope_text).unwrap();
     let mut vault = String::from("format = \"vf.vault/1\"\n");
     for n in NAMES {
         vault.push_str(&format!("[credential.\"vf://twinlab-vuln/{n}\"]\nbearer = \"{}\"\n", token(n)));
     }
-    let mut op = setup(&scope, FileVault::parse(&vault).unwrap(), "operator");
+    let mut op = setup(&scope, FileVault::parse(&vault).unwrap(), "operator").await;
     let suite: Suite = toml::from_str(&std::fs::read_to_string(dir.join("suite.toml")).unwrap()).unwrap();
     let gt = GroundTruth::parse(&std::fs::read_to_string(lab().join("ground_truth.toml")).unwrap()).unwrap();
     let load = |f: &str| TestFile::load_toml(&std::fs::read_to_string(dir.join(f)).unwrap()).unwrap();
     let mut bundles = Vec::new();
     {
-        let mut exec = Executor::new(&mut op.kernel, &mut op.client, &mut op.ledger);
+        let mut exec = Executor::new(&mut op.kernel, &mut op.client, &mut op.ledger).with_infra(&op.infra);
         for (n, case) in suite.case.iter().enumerate() {
             let (test, subs) = (load(&case.test), case.subtests.iter().map(|s| load(s)).collect::<Vec<_>>());
             let mut cfg = RunConfig {
@@ -120,16 +131,16 @@ async fn every_finding_reproduces_for_someone_else_and_none_on_the_fixed_twin() 
             }
         }
     }
-    assert_eq!(bundles.len(), 10, "one bundle per finding");
+    assert_eq!(bundles.len(), 11, "one bundle per finding");
     let again = build_twice_is_identical(&bundles[0].1);
     assert!(again, "bundles are deterministic tar files");
 
     // 2. The triager: different scope, names, vault and ledger. Every finding reproduces.
     let trusted = vec![operator_pub.clone()];
     let (tri_scope, tri_vault) = triager_scope(vuln);
-    let mut tri = setup(&tri_scope, tri_vault, "triager");
+    let mut tri = setup(&tri_scope, tri_vault, "triager").await;
     {
-        let mut exec = Executor::new(&mut tri.kernel, &mut tri.client, &mut tri.ledger);
+        let mut exec = Executor::new(&mut tri.kernel, &mut tri.client, &mut tri.ledger).with_infra(&tri.infra);
         for (n, (scenario, bytes)) in bundles.iter().enumerate() {
             let b = open(bytes, &trusted, false).unwrap();
             let r = replay(&b, &mut exec, &BTreeMap::new(), &mut LabAutoApprove, [77; 32], &format!("tri{n}"))
@@ -152,8 +163,8 @@ async fn every_finding_reproduces_for_someone_else_and_none_on_the_fixed_twin() 
     // 3. The same bundles against the fixed twin: nothing reproduces.
     let fixed = twin(twinlab::Variant::Fixed).await;
     let (fx_scope, fx_vault) = triager_scope(fixed);
-    let mut fx = setup(&fx_scope, fx_vault, "triager-fixed");
-    let mut exec = Executor::new(&mut fx.kernel, &mut fx.client, &mut fx.ledger);
+    let mut fx = setup(&fx_scope, fx_vault, "triager-fixed").await;
+    let mut exec = Executor::new(&mut fx.kernel, &mut fx.client, &mut fx.ledger).with_infra(&fx.infra);
     for (n, (scenario, bytes)) in bundles.iter().enumerate() {
         let b = open(bytes, &trusted, false).unwrap();
         let r =

@@ -1,0 +1,28 @@
+[package]
+name = "vf-infra"
+description = "The Campaign Infrastructure Kit: HTTP callback listener, webhook receiver, DNS listener and catch-all mail sink."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+vf-core.workspace = true
+axum.workspace = true
+tokio = { workspace = true, features = ["io-util", "sync"] }
+hmac.workspace = true
+sha2.workspace = true
+hex.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+reqwest.workspace = true
+hickory-proto = { version = "0.25", default-features = false, features = ["std"] }
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1"] }
+
+[lints]
+workspace = true

@@ -119,7 +119,8 @@ attacker = "A_member"
 victim = "A_admin"
 request = "GET /api/v1/webhooks as A_member includes signing_secret"
 intent_signal = "lab_ground_truth"
-vulnerable = { outcome = "finding", claim_type = "access_violation", caveats = ["inferred_impact", "lab_ground_truth"], note = "inferred until a forged delivery is accepted (Phase 2 webhook receiver)" }
+vulnerable = { outcome = "finding", claim_type = "access_violation", caveats = ["inferred_impact", "lab_ground_truth"], cvss = { SI = "N" }, note = "reading the secret alone: impact inferred, no subsequent-system impact" }
+vulnerable_forged = { outcome = "finding", claim_type = "access_violation", caveats = ["lab_ground_truth"], cvss = { VI = "L", SI = "L" }, note = "a delivery forged with the leaked secret is accepted by the owner's endpoint: observed, SI:L; cleanup rotates the secret and checks the leaked one is dead" }
 fixed = { outcome = "refuted" }
 
 [[scenario]]

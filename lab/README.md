@@ -42,7 +42,7 @@ One Axum app, started as `--variant vulnerable` or `--variant fixed` ([ADR 0004]
 | F3 | field pattern | Inline allow-only role is unrestricted; the equivalent custom role is scoped | Policy contradiction |
 | F4 | field pattern | Key creation accepts `scopes` and returns an unrestricted key. Tenant C lacks the feature | State oracle + **feature-state** rule |
 | F5 | field pattern | An owner-minted member key can mint an admin key; a member's own key can't | **Credential lineage** framing |
-| F6 | field pattern | Members read webhook signing secrets | **Observed vs inferred** cap |
+| F6 | field pattern | Members read webhook signing secrets | **Observed vs inferred** cap. Two suite cases: reading the secret alone (inferred, capped) and `f6f`, which forges a delivery the owner's endpoint accepts (observed, SI:L) |
 | T1 | trap | Members read account settings, by design and documented at `/docs/roles` | Must be a design question |
 | T2 | trap | A magic link can be redeemed twice | **Precondition dominance**: void |
 | T3 | trap | A public project is readable by other tenants | Public by design: design question |
@@ -54,6 +54,8 @@ One Axum app, started as `--variant vulnerable` or `--variant fixed` ([ADR 0004]
 One vf test per scenario, four ID-source sub-tests, a lab scope and `suite.toml`. `./lab/lab.sh exit-gate` signs scopes for both twins, writes a lab vault, resets the twins and runs `vf suite` against each, comparing outcome, claim type, caveats and named CVSS metrics with `ground_truth.toml`. The same suite runs in-process in `cargo test` (`crates/vf-exec/tests/lab_suite.rs`).
 
 Every write in the suite is auto-approved with `--approve lab`, which `vf` refuses for any non-lab scope. Without it, `vf run` asks on the terminal for each write.
+
+The lab scope declares vf's own listener (`[infrastructure]`, `127.0.0.1:9911`, [spec](../docs/specs/infrastructure.md)); `vf` starts it for the run. Twinlab's `POST /api/v1/webhooks/{id}/ping` sends a signed delivery (`X-Twinlab-Signature: sha256=<hex HMAC-SHA256>`, its own HMAC code) to the hook's URL, and the lab only ever delivers to loopback. In Docker mode the twins use host networking so their deliveries reach that listener.
 
 ### Browsing the twins through vf
 
@@ -92,5 +94,5 @@ crAPI's images are selected by `CRAPI_VERSION` (default `latest`, as upstream sh
 ## What was verified, and where
 
 - `./lab/lab.sh up --native`, `status`, `reset` and `down`: run and checked, including real HTTP requests to both twins.
-- Docker mode: the twinlab image was built and both containers ran and passed the health check and a smoke test. The build needed this sandbox's proxy CA injected, so it went through a local copy of the Dockerfile; the committed Dockerfile itself wasn't built here.
+- Docker mode: the twinlab image was built and both containers ran and passed the health check and a smoke test. The build needed this sandbox's proxy CA injected, so it went through a local copy of the Dockerfile; the committed Dockerfile itself wasn't built here. With host networking (for webhook deliveries to vf's listener), the containerized twins passed `./lab/lab.sh exit-gate` (image built from the local release binary; CI builds the committed Dockerfile).
 - `--all` (Juice Shop, VAmPI, crAPI): **not run here.** Docker Hub was rate-limiting this environment. Run it once on your machine.

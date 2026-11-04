@@ -414,7 +414,9 @@ fn campaign(cmd: CampaignCmd) -> Result<String, Fail> {
                 out.push_str(&format!("re-queued {ids:?}\n"));
             }
             let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let ran = runtime()?
+            let rt = runtime()?;
+            let infra = rt.block_on(start_infra(l.kernel.scope()))?;
+            let ran = rt
                 .block_on(async {
                     let flag = stop.clone();
                     tokio::spawn(async move {
@@ -425,6 +427,9 @@ fn campaign(cmd: CampaignCmd) -> Result<String, Fail> {
                     });
                     let mut exec = vf_exec::Executor::new(&mut l.kernel, &mut l.client, &mut l.ledger)
                         .with_episodes(&mut l.episodes);
+                    if let Some(i) = &infra {
+                        exec = exec.with_infra(i);
+                    }
                     vf_campaign::work(&mut q, &mut exec, l.approver.as_mut(), l.key, &l.nonce, max, &stop).await
                 })
                 .map_err(|e| Fail(e.to_string(), 1))?;
@@ -870,6 +875,20 @@ fn live(t: &Target) -> Result<Live, Fail> {
     })
 }
 
+/// Start the Infrastructure Kit if the scope declares one. Its listeners run on the runtime's workers until dropped.
+async fn start_infra(scope: &vf_core::scope::ScopeFile) -> Result<Option<vf_infra::Infra>, Fail> {
+    let Some(cfg) = &scope.infrastructure else { return Ok(None) };
+    let infra = vf_infra::Infra::start(cfg).await.map_err(|e| Fail(format!("infrastructure: {e}"), 2))?;
+    eprintln!("infrastructure: http listener on {} (public at {})", infra.http_addr(), cfg.public_base);
+    if let Some(a) = infra.dns_addr() {
+        eprintln!("infrastructure: dns listener on {a}");
+    }
+    if let Some(a) = infra.mail_addr() {
+        eprintln!("infrastructure: mail sink on {a}");
+    }
+    Ok(Some(infra))
+}
+
 fn runtime() -> Result<tokio::runtime::Runtime, Fail> {
     tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(|e| Fail(e.to_string(), 2))
 }
@@ -898,7 +917,9 @@ fn run(cli: Cli) -> Result<String, Fail> {
                 _ => None,
             };
             let mut l = live(&target)?;
-            let (report, range) = runtime()?
+            let rt = runtime()?;
+            let infra = rt.block_on(start_infra(l.kernel.scope()))?;
+            let (report, range) = rt
                 .block_on(async {
                     let mut cfg = vf_exec::RunConfig {
                         campaign_key: l.key,
@@ -908,6 +929,9 @@ fn run(cli: Cli) -> Result<String, Fail> {
                     };
                     let mut exec = vf_exec::Executor::new(&mut l.kernel, &mut l.client, &mut l.ledger)
                         .with_episodes(&mut l.episodes);
+                    if let Some(i) = &infra {
+                        exec = exec.with_infra(i);
+                    }
                     let r = exec.run(&test, &subs, &mut cfg).await;
                     r.map(|r| (r, exec.last_ledger_range()))
                 })
@@ -933,10 +957,15 @@ fn run(cli: Cli) -> Result<String, Fail> {
         Cmd::Suite { dir, target, ground_truth: gt, twin } => {
             let gt = ground_truth(&gt)?;
             let mut l = live(&target)?;
-            let results = runtime()?
+            let rt = runtime()?;
+            let infra = rt.block_on(start_infra(l.kernel.scope()))?;
+            let results = rt
                 .block_on(async {
                     let mut exec = vf_exec::Executor::new(&mut l.kernel, &mut l.client, &mut l.ledger)
                         .with_episodes(&mut l.episodes);
+                    if let Some(i) = &infra {
+                        exec = exec.with_infra(i);
+                    }
                     vf_exec::suite::run_suite(&mut exec, &dir, &gt, &twin, l.approver.as_mut(), l.key, &l.nonce).await
                 })
                 .map_err(|e| Fail(e.to_string(), 1))?;
@@ -1091,10 +1120,15 @@ fn run(cli: Cli) -> Result<String, Fail> {
                 bind.insert(k.to_string(), v.to_string());
             }
             let mut l = live(&target)?;
-            let r = runtime()?
+            let rt = runtime()?;
+            let infra = rt.block_on(start_infra(l.kernel.scope()))?;
+            let r = rt
                 .block_on(async {
                     let mut exec = vf_exec::Executor::new(&mut l.kernel, &mut l.client, &mut l.ledger)
                         .with_episodes(&mut l.episodes);
+                    if let Some(i) = &infra {
+                        exec = exec.with_infra(i);
+                    }
                     vf_pcf::replay(&bundle, &mut exec, &bind, l.approver.as_mut(), l.key, &l.nonce).await
                 })
                 .map_err(|e| Fail(e.to_string(), 1))?;

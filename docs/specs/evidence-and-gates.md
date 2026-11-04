@@ -22,7 +22,7 @@ EvidenceSet
 ├─ scope_check       { all_requests_in_scope, classes_allowed }
 ├─ lineage           [CredentialUse]                 every credential the attacker used
 ├─ oracles           { baseline, crossing, negative_control }   each an OracleResult
-├─ impact            { level, confidentiality, integrity, availability, subsequent }
+├─ impact            { level, confidentiality, integrity, availability, subsequent, exercised? }
 ├─ replay            { clean_session_runs, attempts, successes, timing_window_required }
 ├─ intent            [IntentSignal]
 ├─ subtests          [SubTestRecord]
@@ -41,6 +41,8 @@ EvidenceSet
 | `CredentialUse` | `{ principal, principal_role, created_by, creator_role }` copied from the scope file's lineage. Roles are compared with the scope's `[roles] order` |
 | `OracleResult` | `{ kind, fired: bool, ledger_ref }` with `kind` ∈ `canary_present`, `value_present`, `exact_value`, `oob_callback`, `browser_beacon`. `fired` always means "the protected data or action was observed"; the step's role decides whether that's expected ([DSL §6](test-dsl.md)). **There is no status-code oracle.** |
 | `ImpactLevel` | `observed`, `inferred`, `boundary_only` |
+| `impact.exercised` | Optional `OracleResult` of the step that exercised the consequence on a subsequent system (a DSL `impact` step, e.g. a forged delivery accepted at the victim's endpoint). Validation rejects `observed` with non-`none` `subsequent` unless it fired |
+| `cleanup.credentials_obtained` / `credentials_rotated` | Computed by the executor: obtained if a `crossing` or `impact` oracle fired on a `credential` canary; rotated if a cleanup step with `rotates` for each such canary succeeded in every session ([DSL §8](test-dsl.md)) |
 | `Effect` | `none`, `low`, `high`. `high` needs the test to have demonstrated breadth (all objects of the type, or account-level control) |
 | `IntentSignal` | `strictest_door { door, denied }`, `ui_policy { offered }`, `declared { intended }`, `lab_ground_truth { intended }` |
 | `SubTestRecord` | `{ id, origin, kind, limitation, status }` (§3) |
@@ -150,7 +152,7 @@ The output is a **CVSS 4.0 base vector** plus, for each metric, the value and th
 | **PR** | `anonymous`/`victim_assisted` → `N`; `other_tenant`/`low_privilege_member` → `L`; delegated-authority reframe → `H` | — |
 | **UI** | `victim_assisted` → `A` unless `active_interaction_required` was executed and ruled out (then `P`); otherwise `N` | `A` |
 | **VC / VI / VA** | `impact.confidentiality / integrity / availability` as observed. `inferred` caps each at `L`. `validation_issue` caps each at `L` | — |
-| **SC / SI / SA** | `impact.subsequent.*` as observed. `inferred` or `validation_issue` → `N` | `N` |
+| **SC / SI / SA** | `impact.subsequent.*` as observed, **only if `impact.exercised` fired** (an `impact` step showed the consequence on that system). Otherwise, or if `inferred` or `validation_issue` → `N` | `N` |
 
 `Rating` also carries the **caveats**, strongest first, for the caveat-first report:
 

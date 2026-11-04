@@ -34,8 +34,12 @@ async fn caveat_first_report_for_every_twin_finding() {
     tokio::spawn(async move { axum::serve(l, twinlab::router(twinlab::Variant::Vulnerable)).await.unwrap() });
 
     let dir = lab().join("vf-tests");
-    let scope_text = std::fs::read_to_string(dir.join("scope.toml")).unwrap().replace("8081", &port.to_string());
+    let scope_text = std::fs::read_to_string(dir.join("scope.toml"))
+        .unwrap()
+        .replace("8081", &port.to_string())
+        .replace("9911", &vf_infra::free_local_port().to_string());
     let scope = ScopeFile::load(&scope_text).unwrap();
+    let infra = vf_infra::Infra::start(scope.infrastructure.as_ref().unwrap()).await.unwrap();
     let mut vault = String::from("format = \"vf.vault/1\"\n");
     for n in NAMES {
         vault.push_str(&format!("[credential.\"vf://twinlab-vuln/{n}\"]\nbearer = \"{}\"\n", token(n)));
@@ -52,7 +56,7 @@ async fn caveat_first_report_for_every_twin_finding() {
     let gt = GroundTruth::parse(&std::fs::read_to_string(lab().join("ground_truth.toml")).unwrap()).unwrap();
     let load = |f: &str| TestFile::load_toml(&std::fs::read_to_string(dir.join(f)).unwrap()).unwrap();
     let mut bundles = Vec::new();
-    let mut exec = Executor::new(&mut kernel, &mut client, &mut ledger);
+    let mut exec = Executor::new(&mut kernel, &mut client, &mut ledger).with_infra(&infra);
     for (n, case) in suite.case.iter().enumerate() {
         let (test, subs) = (load(&case.test), case.subtests.iter().map(|s| load(s)).collect::<Vec<_>>());
         let mut cfg = RunConfig {
@@ -79,7 +83,7 @@ async fn caveat_first_report_for_every_twin_finding() {
             bundles.push((format!("{}.pcf", case.test.split('-').next().unwrap().to_uppercase()), b));
         }
     }
-    assert_eq!(bundles.len(), 10);
+    assert_eq!(bundles.len(), 11);
 
     for (name, b) in &bundles {
         let md = vf_report::finding_markdown(b, name);
@@ -115,10 +119,14 @@ async fn caveat_first_report_for_every_twin_finding() {
     let decided = |s: &str| vf_report::decision(get(s));
     assert!(decided("F4C").contains("Downgrade or drop"), "{}", decided("F4C"));
     assert!(decided("F6").contains("exercise the consequence"), "{}", decided("F6"));
+    // With the forgery shown, impact is observed: only the lab's stand-in intent is left to confirm.
+    assert!(decided("F6F").contains("Confirm intent"), "{}", decided("F6F"));
+    let f6f = vf_report::finding_markdown(get("F6F"), "F6F.pcf");
+    assert!(f6f.contains("SI:L") && f6f.contains("- Impact: observed"), "{f6f}");
 
     // The whole report: summary table first, findings by score, highest first.
     let report = vf_report::report_markdown("Twin lab", &bundles);
-    assert!(report.starts_with("# Twin lab\n\n> 10 of 10 findings are lab findings"), "{report}");
+    assert!(report.starts_with("# Twin lab\n\n> 11 of 11 findings are lab findings"), "{report}");
     let scores: Vec<u8> = report
         .lines()
         .filter(|l| l.starts_with("| Severity | **"))
@@ -128,7 +136,7 @@ async fn caveat_first_report_for_every_twin_finding() {
             a.parse::<u8>().unwrap() * 10 + b.parse::<u8>().unwrap()
         })
         .collect();
-    assert_eq!(scores.len(), 10);
+    assert_eq!(scores.len(), 11);
     assert!(scores.windows(2).all(|w| w[0] >= w[1]), "sorted by score: {scores:?}");
     std::fs::write(std::env::temp_dir().join("vf-report-sample.md"), &report).unwrap();
 }

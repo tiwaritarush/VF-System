@@ -19,7 +19,7 @@ The working checklist against [PLAN.md §8](PLAN.md). Every item is either **don
 | Gates G1–G11, Finding typestate, pure severity, preflight | done | `cargo test -p vf-verify` |
 | HTTP client (vault credentials only, checked DNS, no redirects, rate limit, halt) | done | `cargo test -p vf-http` |
 | DSL executor → EvidenceSet → gates, ledger | done | `crates/vf-exec/tests/*` |
-| Exit gate on the twin lab (vulnerable: 10 findings as expected; fixed: 0) | done | `lab_suite.rs`; `./lab/lab.sh exit-gate`; CI `lab` job |
+| Exit gate on the twin lab (vulnerable: 11 findings as expected, 10 in Phase 1 plus F6F from Phase 2; fixed: 0) | done | `lab_suite.rs`; `./lab/lab.sh exit-gate`; CI `lab` job |
 | Episode log | done | `cargo test -p vf-brain`; suite asserts one episode per case |
 | Traffic Bus: history, HAR import with attribution, replay/strip_auth/mutate | done | `crates/vf-bus/tests/bus_end_to_end.rs` |
 | Recording proxy (HTTP) | done | `crates/vf-bus/tests/proxy_end_to_end.rs` |
@@ -33,11 +33,14 @@ The working checklist against [PLAN.md §8](PLAN.md). Every item is either **don
 
 | Item | State | Verified by |
 |---|---|---|
-| PCF bundles (deterministic signed tar) + `vf pcf verify/show` + `vf replay` with the re-runner's own principals (role, tenant relation, lineage and feature state carried in the bundle) | done | `crates/vf-pcf/tests/replay_every_finding.rs`: a triager with a different scope, names, vault and ledger reproduces 10/10 findings on the vulnerable twin, 0/10 on the fixed twin; tampering and untrusted signers rejected. Live: the same through the CLI |
+| PCF bundles (deterministic signed tar) + `vf pcf verify/show` + `vf replay` with the re-runner's own principals (role, tenant relation, lineage and feature state carried in the bundle) | done | `crates/vf-pcf/tests/replay_every_finding.rs`: a triager with a different scope, names, vault and ledger reproduces 11/11 findings on the vulnerable twin, 0/11 on the fixed twin; tampering and untrusted signers rejected. Live: the same through the CLI |
 | Principal app identity (`attributes`, `{attacker.username}`) | done | needed so replays work with other people's principal names |
 | Numeric CVSS 4.0 score + rating (RustSec `cvss`; exact half-up rounding) | done | cross-checked against an independent port of FIRST's reference calculator on all 104,976 base vectors: identical; FIRST's JavaScript shows 0.1 less on 522 exact ties (binary float rounding), pinned in the test |
 | Caveat-first report + vf-authored VRT mapping (`vf report`, [spec](specs/report.md)) | done | `crates/vf-report/tests/report_from_suite.rs`: every twin finding opens with claim, exact principal, caveat, decision in that order, the lab banner first, the computed score, no credential material; decisions follow the claim type and caveats (F4C downgrade, F5 framing, F6 more proof); findings sorted by score. Live: `./lab/lab.sh exit-gate` now writes the bundles and `report-<ts>.md` |
-| Infrastructure Kit (callback + webhook receiver + mail sink), Session Keeper | next | |
+| Infrastructure Kit (`vf-infra`, [spec](specs/infrastructure.md)): HTTP callback listener, webhook receivers that verify signatures like the victim's endpoint, DNS listener, catch-all SMTP sink; per-run tokens; `[infrastructure]` in the signed scope, `infrastructure` doors that never get credentials or need write approval | done | `crates/vf-infra/tests/listeners.rs`: each listener driven by an independent client (reqwest, hickory-proto, lettre); credential headers redacted; never a relay; DNS refuses names outside the zone |
+| `oob_callback` oracle, `impact` / `impact_baseline` / `cleanup_check` roles, signed steps, credential canaries with verified rotation | done | F6F (`f6f-forged-delivery`): a genuine delivery verifies, the member forges one with the leaked secret and the owner's endpoint accepts it → **observed, SI:L**; cleanup rotates and checks the leaked secret is dead. `crates/vf-exec/tests/infra_impact.rs`: wrong key → inferred and SI:N; receiver that can't verify genuine deliveries → inferred; failed rotation → held by G10; no credential ever reaches the listener. Exit gate: 11 findings vulnerable, 0 fixed (in-process, CLI, and containerized twins); the triager reproduces 11/11 with their own listener |
+| Session Keeper | next | |
+| Test identity provider (SSO/OIDC/SAML) | open | needs a Keycloak-class container; not runnable in this sandbox |
 
 ## Phase 2b onward
 

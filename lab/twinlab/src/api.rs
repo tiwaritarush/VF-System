@@ -43,7 +43,9 @@ pub fn router(variant: Variant) -> Router {
         .route("/api/v1/keys", get(list_keys).post(create_key))
         .route("/api/v1/keys/{id}", get(get_key).delete(delete_key))
         .route("/api/v1/webhooks", get(list_webhooks))
+        .route("/api/v1/webhooks/{id}", put(set_webhook_url))
         .route("/api/v1/webhooks/{id}/secret", put(set_webhook_secret))
+        .route("/api/v1/webhooks/{id}/ping", post(ping_webhook))
         .route("/api/v1/account", get(account))
         .route("/api/v1/account/settings", get(account_settings))
         .route("/api/v1/me", get(get_me).patch(patch_me))
@@ -693,6 +695,86 @@ async fn set_webhook_secret(
         }
         _ => not_found(),
     }
+}
+
+/// The lab delivers webhooks only to loopback (`http://127.0.0.1:<port>/…` or `localhost`): never a relay.
+fn lab_delivery_target(url: &str) -> Option<(String, String)> {
+    let rest = url.strip_prefix("http://")?;
+    let (authority, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    let (host, port) = authority.rsplit_once(':')?;
+    let port: u16 = port.parse().ok()?;
+    matches!(host, "127.0.0.1" | "localhost")
+        .then(|| (format!("127.0.0.1:{port}"), if path.is_empty() { "/".into() } else { path.into() }))
+}
+
+async fn set_webhook_url(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, body: Bytes) -> Response {
+    let mut db = app.db();
+    let w = require!(db, headers, "webhooks:secret");
+    let Some(b) = body_json(&body) else { return bad_request("invalid JSON body") };
+    let Some(url) = b["url"].as_str() else { return bad_request("url is required") };
+    if lab_delivery_target(url).is_none() && !url.ends_with(".lab.test/in") {
+        return bad_request("the lab delivers to loopback only");
+    }
+    match db.webhooks.get_mut(&id) {
+        Some(h) if h.tenant == w.tenant => {
+            h.url = url.into();
+            reply(200, json!({"id": h.id, "url": h.url}))
+        }
+        _ => not_found(),
+    }
+}
+
+/// HMAC-SHA256 (RFC 2104), written out here so the lab's signing doesn't share code with vf's verifier.
+fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut k = [0u8; 64];
+    if key.len() > 64 {
+        k[..32].copy_from_slice(&Sha256::digest(key));
+    } else {
+        k[..key.len()].copy_from_slice(key);
+    }
+    let pad = |b: u8| k.map(|x| x ^ b);
+    let inner = Sha256::new().chain_update(pad(0x36)).chain_update(msg).finalize();
+    Sha256::new().chain_update(pad(0x5c)).chain_update(inner).finalize().into()
+}
+
+/// Send a signed test delivery to the hook's URL, like "Send test event" in a real dashboard:
+/// `X-Twinlab-Signature: sha256=<hex HMAC-SHA256(signing_secret, body)>`.
+async fn ping_webhook(State(app): State<App>, headers: HeaderMap, Path(id): Path<String>, body: Bytes) -> Response {
+    let (url, secret, payload) = {
+        let db = app.db();
+        let w = require!(db, headers, "webhooks:secret");
+        let Some(b) = body_json(&body) else { return bad_request("invalid JSON body") };
+        let Some(h) = db.webhooks.get(&id).filter(|h| h.tenant == w.tenant) else { return not_found() };
+        let payload = json!({"event": "ping", "hook": h.id, "message": b["message"].as_str().unwrap_or("")});
+        (h.url.clone(), h.signing_secret.clone(), payload.to_string())
+    };
+    let Some((addr, path)) = lab_delivery_target(&url) else {
+        return reply(502, json!({"delivered": false, "reason": "the lab delivers to loopback only"}));
+    };
+    let sig = format!("sha256={}", hex::encode(hmac_sha256(secret.as_bytes(), payload.as_bytes())));
+    match deliver(&addr, &path, &sig, &payload).await {
+        Some(status) => reply(200, json!({"delivered": true, "receiver_status": status})),
+        None => reply(502, json!({"delivered": false, "reason": "receiver unreachable"})),
+    }
+}
+
+/// A minimal HTTP/1.1 POST over loopback; returns the receiver's status code.
+async fn deliver(addr: &str, path: &str, sig: &str, payload: &str) -> Option<u16> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let io = async {
+        let mut c = tokio::net::TcpStream::connect(addr).await.ok()?;
+        let req = format!(
+            "POST {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nX-Twinlab-Signature: {sig}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+            payload.len()
+        );
+        c.write_all(req.as_bytes()).await.ok()?;
+        let mut resp = Vec::new();
+        c.read_to_end(&mut resp).await.ok()?;
+        let line = String::from_utf8_lossy(&resp);
+        line.split_whitespace().nth(1)?.parse().ok()
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(5), io).await.ok().flatten()
 }
 
 async fn get_user(State(app): State<App>, headers: HeaderMap, Path(name): Path<String>) -> Response {

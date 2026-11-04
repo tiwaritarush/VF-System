@@ -264,6 +264,17 @@ pub struct Impact {
     pub integrity: Effect,
     pub availability: Effect,
     pub subsequent: Cia,
+    /// The oracle of the step that exercised the consequence on a subsequent system (an `impact` step, e.g.
+    /// a forged delivery accepted at the victim's endpoint). Subsequent-system impact counts only if it fired.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exercised: Option<OracleResult>,
+}
+
+impl Impact {
+    /// Did an impact step exercise the consequence, and did its oracle fire?
+    pub fn exercised_fired(&self) -> bool {
+        self.exercised.as_ref().is_some_and(|o| o.fired)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -470,6 +481,16 @@ impl EvidenceSet {
             if !is_hex64(&o.ledger_ref) {
                 is.push(format!("oracles.{name}.ledger_ref"), "must be a 64-hex ledger hash");
             }
+        }
+        if let Some(x) = &self.impact.exercised
+            && !is_hex64(&x.ledger_ref)
+        {
+            is.push("impact.exercised.ledger_ref", "must be a 64-hex ledger hash");
+        }
+        let s = &self.impact.subsequent;
+        let any_subsequent = [s.confidentiality, s.integrity, s.availability].iter().any(|e| *e != Effect::None);
+        if any_subsequent && self.impact.level == ImpactLevel::Observed && !self.impact.exercised_fired() {
+            is.push("impact.subsequent", "observed subsequent-system impact needs an exercised oracle that fired");
         }
         for (n, h) in self.ledger_refs.iter().enumerate() {
             if !is_hex64(h) {

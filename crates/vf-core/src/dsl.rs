@@ -30,6 +30,36 @@ pub struct TestFile {
     pub impact: Option<DeclaredImpact>,
     pub replay: Replay,
     pub subtest: Option<SubtestSection>,
+    /// Endpoints on vf's own listener that stand in for a victim's system, e.g. the owner's webhook endpoint.
+    #[serde(default)]
+    pub receiver: Vec<Receiver>,
+}
+
+/// A receiver on vf's listener (`{oob.hook.<id>}`). With `verify`, a delivery counts only if its signature
+/// checks out under that key, the way the victim's own endpoint would check it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Receiver {
+    pub id: String,
+    pub verify: Option<Signature>,
+}
+
+/// A declared signature scheme: `header: prefix + hex(HMAC-SHA256(key, exact body bytes))`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Signature {
+    pub scheme: SignatureScheme,
+    /// Usually a placeholder: a canary the owner set, or a value the attacker captured.
+    pub key: String,
+    pub header: String,
+    #[serde(default)]
+    pub prefix: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignatureScheme {
+    HmacSha256,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,6 +123,10 @@ pub struct Param {
 pub struct CanaryDecl {
     pub owner: String,
     pub field: String,
+    /// The canary is a credential (a signing secret, an API key). If the attacker obtains it, cleanup must
+    /// rotate it (a cleanup step with `rotates`), or the finding is held (gate G11).
+    #[serde(default)]
+    pub credential: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,7 +141,15 @@ pub enum StepRole {
     IntentDoor,
     Breadth,
     Probe,
+    /// Shows the impact channel works for the legitimate party (e.g. a genuine delivery verifies at the
+    /// owner's endpoint). Must fire for an `impact` step to count.
+    ImpactBaseline,
+    /// Exercises the consequence of the crossing (e.g. a delivery forged with the leaked secret is accepted).
+    /// Runs only in sessions where the crossing fired. Fired → impact observed; not fired → inferred.
+    Impact,
     Cleanup,
+    /// Runs after the cleanup steps; cleanup is verified only if its oracle result matches `ok_if`.
+    CleanupCheck,
 }
 
 impl StepRole {
@@ -155,6 +197,12 @@ pub struct Step {
     pub capture: BTreeMap<String, String>,
     pub require: Option<Require>,
     pub expect: Option<Expect>,
+    /// Sign the body (only on `infrastructure` doors, e.g. forging a webhook delivery).
+    pub sign: Option<Signature>,
+    /// On a cleanup step: the credential canary this step rotates.
+    pub rotates: Option<String>,
+    /// On a cleanup_check step: the oracle result that means cleanup worked.
+    pub ok_if: Option<FiredCondition>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -338,6 +386,7 @@ impl TestFile {
                 for n in names {
                     let ok = match n.strip_prefix("canary:") {
                         Some(label) => self.canaries.contains_key(label),
+                        None if n.starts_with("oob.") => self.oob_name(&n),
                         // {param.attribute}: an app identity of a principal parameter (checked against the scope).
                         None => {
                             known.contains(&n)
@@ -351,6 +400,31 @@ impl TestFile {
                     }
                 }
             }
+        }
+    }
+
+    /// True if the test needs vf's listener.
+    pub fn uses_infrastructure(&self) -> bool {
+        let mut texts: Vec<String> = Vec::new();
+        for st in &self.step {
+            texts.push(st.path.clone());
+            texts.extend(st.query.values().cloned());
+            texts.extend(st.headers.values().cloned());
+            if let Some(j) = &st.json {
+                texts.push(j.to_string());
+            }
+        }
+        !self.receiver.is_empty()
+            || texts.iter().any(|t| t.contains("{oob."))
+            || self.step.iter().any(|st| matches!(st.expect, Some(Expect::OobCallback { .. })))
+    }
+
+    /// `{oob.token}`, `{oob.url}`, `{oob.host}`, `{oob.mail}` and `{oob.hook.<receiver>}` (DSL spec §7a).
+    fn oob_name(&self, n: &str) -> bool {
+        match n.strip_prefix("oob.") {
+            Some("token" | "url" | "host" | "mail") => true,
+            Some(rest) => rest.strip_prefix("hook.").is_some_and(|id| self.receiver.iter().any(|r| r.id == id)),
+            None => false,
         }
     }
 
@@ -372,6 +446,7 @@ impl TestFile {
         self.check_steps(&mut is);
         self.check_roles(&mut is);
         self.check_impact(&mut is);
+        self.check_infrastructure(&mut is);
         self.check_replay(&mut is);
         is.into_result()
     }
@@ -407,8 +482,8 @@ impl TestFile {
     fn check_params(&self, is: &mut Issues) {
         for (name, p) in &self.params {
             let path = format!("params.{name}");
-            if name.starts_with("canary") {
-                is.push(&path, "parameter names can't start with \"canary\"");
+            if name.starts_with("canary") || name == "oob" {
+                is.push(&path, "parameter names can't start with \"canary\" or be \"oob\"");
             }
             match &p.value {
                 None if self.test.kind == TestKind::Test => is.push(&path, "a test must bind every parameter"),
@@ -466,6 +541,28 @@ impl TestFile {
                     self.check_placeholders(v, &known, &at("json"), is);
                 }
             }
+            if let Some(sig) = &s.sign {
+                self.check_signature(sig, &known, &at("sign"), is);
+                if s.json.is_none() {
+                    is.push(at("sign"), "a signed step needs a json body to sign");
+                }
+            }
+            match (&s.rotates, s.role) {
+                (Some(c), StepRole::Cleanup) => {
+                    if !self.canaries.get(c).is_some_and(|d| d.credential) {
+                        is.push(at("rotates"), format!("\"{c}\" is not a canary declared with credential = true"));
+                    }
+                }
+                (Some(_), _) => is.push(at("rotates"), "only cleanup steps rotate credentials"),
+                _ => {}
+            }
+            match (s.ok_if, s.role) {
+                (None, StepRole::CleanupCheck) => is.push(at("ok_if"), "a cleanup_check needs ok_if"),
+                (Some(_), r) if r != StepRole::CleanupCheck => {
+                    is.push(at("ok_if"), "only cleanup_check steps take ok_if")
+                }
+                _ => {}
+            }
             match (&s.expect, s.role.forbids_expect()) {
                 (Some(_), true) => is.push(at("expect"), format!("role {:?} must not have expect", s.role)),
                 (None, false) => is.push(at("expect"), format!("role {:?} requires expect", s.role)),
@@ -508,6 +605,57 @@ impl TestFile {
             }
             // Captures become available to later steps only.
             known.extend(s.capture.keys().cloned());
+        }
+    }
+
+    fn check_signature(&self, sig: &Signature, known: &BTreeSet<String>, path: &str, is: &mut Issues) {
+        self.check_placeholders(&sig.key, known, &format!("{path}.key"), is);
+        let h = sig.header.to_ascii_lowercase();
+        if h.is_empty() || FORBIDDEN_HEADERS.contains(&h.as_str()) || h.starts_with("proxy-") || h == "content-type" {
+            is.push(format!("{path}.header"), format!("can't sign into header \"{}\"", sig.header));
+        }
+    }
+
+    /// Receivers, impact steps and cleanup checks (DSL spec §7a, §9, §11).
+    fn check_infrastructure(&self, is: &mut Issues) {
+        let mut ids = BTreeSet::new();
+        for (n, r) in self.receiver.iter().enumerate() {
+            if !is_ident(&r.id, 1, 32, b"-", false) || !ids.insert(&r.id) {
+                is.push(format!("receiver[{n}].id"), "must be a unique [a-z0-9-]{1,32}");
+            }
+            if let Some(v) = &r.verify {
+                // The key is known before any step runs: a parameter or a canary the owner sets.
+                self.check_signature(v, &self.param_names(), &format!("receiver[{n}].verify"), is);
+            }
+        }
+        let first = |role: StepRole| self.index(role);
+        let last = |role: StepRole| self.step.iter().rposition(|s| s.role == role);
+        let impacts = self.count(StepRole::Impact);
+        if self.count(StepRole::ImpactBaseline) > 0 && impacts == 0 {
+            is.push("step", "an impact_baseline step needs an impact step");
+        }
+        if let (Some(b), Some(i)) = (last(StepRole::ImpactBaseline), first(StepRole::Impact))
+            && b > i
+        {
+            is.push("step", "impact_baseline steps must come before the impact steps");
+        }
+        if let (Some(c), Some(i)) = (first(StepRole::Crossing), first(StepRole::Impact))
+            && i < c
+        {
+            is.push("step", "impact steps exercise what the crossing obtained: they come after it");
+        }
+        if impacts > 0 && self.impact.as_ref().is_some_and(|i| i.level == DeclaredLevel::Inferred) {
+            is.push(
+                "impact.level",
+                "a test with impact steps declares observed (it falls back to inferred if they don't fire)",
+            );
+        }
+        // Cleanup and cleanup_check steps run together, in file order, after everything else; a check
+        // verifies something a cleanup step before it did (e.g. the rotated secret no longer signs).
+        match (first(StepRole::CleanupCheck), first(StepRole::Cleanup)) {
+            (Some(c), Some(k)) if c < k => is.push("step", "a cleanup_check needs a cleanup step before it"),
+            (Some(_), None) => is.push("step", "a cleanup_check needs a cleanup step before it"),
+            _ => {}
         }
     }
 
@@ -556,7 +704,7 @@ impl TestFile {
                 }
             }
             TestKind::Subtest => {
-                for r in [Baseline, Crossing, NegativeControl, Attack, NegativeAttack] {
+                for r in [Baseline, Crossing, NegativeControl, Attack, NegativeAttack, Impact, ImpactBaseline] {
                     exactly(r, 0, is);
                 }
                 if let Some(st) = &self.subtest {
@@ -588,12 +736,12 @@ impl TestFile {
                 let s = &i.subsequent;
                 let any_subsequent =
                     [s.confidentiality, s.integrity, s.availability].iter().any(|e| *e != Effect::None);
-                let exercises_other_system = self
-                    .step
-                    .iter()
-                    .any(|st| matches!(st.expect, Some(Expect::OobCallback { .. } | Expect::BrowserBeacon { .. })));
+                let exercises_other_system = self.step.iter().any(|st| {
+                    st.role == StepRole::Impact
+                        && matches!(st.expect, Some(Expect::OobCallback { .. } | Expect::BrowserBeacon { .. }))
+                });
                 if any_subsequent && !exercises_other_system {
-                    is.push("impact.subsequent", "subsequent-system impact needs a step that exercises that system (oob_callback or browser_beacon)");
+                    is.push("impact.subsequent", "subsequent-system impact needs an impact step that exercises that system (oob_callback or browser_beacon)");
                 }
             }
             (None, TestKind::Subtest) => {}
@@ -643,6 +791,29 @@ impl TestFile {
 
     pub fn validate_against(&self, scope: &ScopeFile) -> Result<(), Issues> {
         let mut is = Issues::default();
+        if self.uses_infrastructure() && scope.infrastructure.is_none() {
+            is.push(
+                "receiver",
+                "this test uses vf's listener ({oob.*}, receivers or oob_callback): the scope needs [infrastructure]",
+            );
+        }
+        for (n, st) in self.step.iter().enumerate() {
+            let door = st
+                .door
+                .strip_prefix('{')
+                .and_then(|d| d.strip_suffix('}'))
+                .and_then(|d| self.params.get(d))
+                .and_then(|p| p.value.as_ref())
+                .and_then(|v| v.as_str())
+                .and_then(|id| scope.door(id));
+            let infra = door.is_some_and(|d| d.kind == crate::scope::DoorKind::Infrastructure);
+            if st.sign.is_some() && !infra {
+                is.push(
+                    format!("step[{n}].sign"),
+                    "only requests to vf's own listener (an infrastructure door) are signed",
+                );
+            }
+        }
         for (p, a) in self.attribute_refs() {
             let Some(Value::String(name)) = self.params.get(&p).and_then(|x| x.value.as_ref()) else { continue };
             if scope.principal(name).is_some_and(|pr| !pr.attributes.contains_key(&a)) {
@@ -752,6 +923,53 @@ mod tests {
             1,
         );
         assert!(invalid(&bad).has_path("params.owner"));
+    }
+
+    const F6F: &str = include_str!("../../../lab/twinlab/vf-tests/f6f-forged-delivery.vft.toml");
+
+    #[test]
+    fn impact_steps_receivers_and_cleanup_checks_are_checked() {
+        let f6f = TestFile::load_toml(F6F).unwrap();
+        assert!(f6f.uses_infrastructure());
+        assert!(!TestFile::load_toml(BOLA).unwrap().uses_infrastructure());
+        let cases: &[(&str, &str, &str)] = &[
+            // An impact step must use what the crossing obtained.
+            ("id = \"forge\"\nrole = \"impact\"", "id = \"forge\"\nrole = \"impact\"", ""),
+            ("level = \"observed\"", "level = \"inferred\"", "impact.level"),
+            ("{oob.hook.owner-endpoint}", "{oob.hook.nobody}", "step[2].json"),
+            ("rotates = \"secret\"", "rotates = \"genuine\"", "step[8].rotates"),
+            ("ok_if = \"not_fired\"\n", "", "step[9].ok_if"),
+            (
+                "header = \"X-Twinlab-Signature\", prefix = \"sha256=\" }\nexpect",
+                "header = \"Authorization\", prefix = \"\" }\nexpect",
+                "step[7].sign.header",
+            ),
+            ("key = \"{leaked}\"", "key = \"{nothing}\"", "step[7].sign.key"),
+        ];
+        for (from, to, path) in cases {
+            assert!(F6F.contains(from), "{from}");
+            let text = F6F.replacen(from, to, 1);
+            if path.is_empty() {
+                assert!(TestFile::load_toml(&text).is_ok());
+            } else {
+                assert!(invalid(&text).has_path(path), "{path}: {}", invalid(&text));
+            }
+        }
+        // Moving the forge step before the crossing.
+        let forge_at = F6F.find("[[step]]\nid = \"forge\"").unwrap();
+        let rotate_at = F6F.find("[[step]]\nid = \"rotate\"").unwrap();
+        let crossing_at = F6F.find("[[step]]\nid = \"member-reads\"").unwrap();
+        let early = format!(
+            "{}{}{}{}",
+            &F6F[..crossing_at],
+            &F6F[forge_at..rotate_at],
+            &F6F[crossing_at..forge_at],
+            &F6F[rotate_at..]
+        );
+        assert!(invalid(&early).to_string().contains("come after it"), "{}", invalid(&early));
+        // A parameter can't take the listener's namespace.
+        let named_oob = F6F.replace("listener = { type", "oob = { type").replace("{listener}", "{oob}");
+        assert!(invalid(&named_oob).has_path("params.oob"));
     }
 
     #[test]

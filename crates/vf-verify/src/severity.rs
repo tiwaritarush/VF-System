@@ -198,7 +198,14 @@ pub fn severity(ev: &EvidenceSet, ctx: &GateContext) -> Rating {
         (Metric::SI, i.subsequent.integrity),
         (Metric::SA, i.subsequent.availability),
     ] {
-        set(m, effect(e, false, capped), format!("subsequent {e:?}{note}"));
+        // Subsequent-system impact needs the consequence exercised, not just possible.
+        let unexercised = !i.exercised_fired();
+        let why = if unexercised && e != Effect::None && !capped {
+            " (not exercised on that system)".to_string()
+        } else {
+            note.to_string()
+        };
+        set(m, effect(e, false, capped || unexercised), format!("subsequent {e:?}{why}"));
     }
 
     if ctx.environment == vf_core::scope::Environment::Lab

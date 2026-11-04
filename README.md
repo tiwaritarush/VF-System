@@ -20,7 +20,7 @@ The verifier runs end to end: a DSL test goes through the kernel and the HTTP cl
 
 | Twin | Result |
 |---|---|
-| Vulnerable | 10 findings, each with the expected claim type, caveats and metrics: AC:H for the unlisted event ID, delegated authority with PR:H, inferred impact for the readable secret, control bypass for ignored scopes, and the same bug as a validation issue on a plan without the feature |
+| Vulnerable | 11 findings, each with the expected claim type, caveats and metrics: AC:H for the unlisted event ID, delegated authority with PR:H, inferred impact for the readable secret and observed SI:L once a delivery forged with it is accepted, control bypass for ignored scopes, and the same bug as a validation issue on a plan without the feature |
 | Fixed | **0 findings**, including H1, which answers 200 with an error body |
 | Traps | Account transparency and public-by-design are design questions; the magic-link race is void by preflight, with zero requests sent |
 
@@ -32,9 +32,11 @@ Campaigns are **durable** (`vf campaign add-suite | add | run | status`): jobs l
 
 Credentials can live in the **OS keychain** (`vf vault put | import | check | rm`, then `--vault keychain`): macOS Keychain, Windows Credential Manager, or the Linux kernel keyring. Secrets are read from stdin, never from arguments, and `check` never prints them.
 
-**Every finding is a re-runnable proof.** With `--pcf-dir`, each finding is written as a signed Proof-Carrying Finding: a deterministic bundle with the claim, the test as a template, its sub-tests, the evidence and the exact ledger segment. `vf replay finding.pcf` checks the signature, every hash and the ledger chain, then re-runs it with **your own** principals from **your own** signed scope, matched by role, tenant relationship, credential lineage and feature state. Tested with two independent parties: the triager reproduces 10/10 twin findings on the vulnerable twin and 0/10 on the fixed twin.
+**Every finding is a re-runnable proof.** With `--pcf-dir`, each finding is written as a signed Proof-Carrying Finding: a deterministic bundle with the claim, the test as a template, its sub-tests, the evidence and the exact ledger segment. `vf replay finding.pcf` checks the signature, every hash and the ledger chain, then re-runs it with **your own** principals from **your own** signed scope, matched by role, tenant relationship, credential lineage and feature state. Tested with two independent parties: the triager reproduces 11/11 twin findings on the vulnerable twin and 0/11 on the fixed twin.
 
 **Reports lead with the weakness, not the pitch.** `vf report` turns bundles into Markdown where every finding opens with four lines: the claim, the exact principal (with where its credential came from), the strongest caveat, and the decision needed (submit, get more proof, downgrade, decide the framing). Then the CVSS 4.0 score, a VRT category (vf's own mapping, labeled so), the evidence, the steps and the replay command. Lab findings are marked not for submission, and still say what the decision would be on a real target. The exit gate writes one: `lab/.data/report-<ts>.md`.
+
+**"Could forge" and "forged" are different claims.** The Infrastructure Kit (`vf-infra`) is vf's own listener, declared in the signed scope: HTTP callbacks, webhook receivers that verify signatures the way the victim's endpoint would, a DNS listener and a catch-all mail sink, all tied to the run by an unguessable token. A test's `impact` step exercises the consequence: on the twin, the member signs a webhook delivery with the secret it read and the owner's endpoint accepts it, after a genuine delivery from the app verified first. Only then is the impact observed and SI:L allowed; a wrong key or an unverifiable receiver leaves it inferred. Cleanup rotates the leaked secret and checks the app no longer signs with it, or the finding is held. vf never sends a target credential to its own listener.
 
 **On a third-party app too:** [VAmPI](lab/thirdparty/vampi/README.md), a vulnerable API someone else wrote, has a `vulnerable=1/0` switch, so it's a twin pair vf didn't design. Its vulnerable instance gives exactly its three documented bugs as findings (BOLA at AC:L, admin registration at PR:N, another user's password at VC:H/VI:H); its fixed instance gives 0.
 
@@ -57,6 +59,7 @@ crates/
   vf-campaign durable job queue: campaigns survive restarts
   vf-pcf      Proof-Carrying Findings: signed bundles, open/verify, bind, replay
   vf-report   caveat-first Markdown reports from bundles, vf-authored VRT mapping
+  vf-infra    Infrastructure Kit: callback listener, webhook receivers, DNS, mail sink
 lab/
   twinlab     twin app: --variant vulnerable | fixed; vf-tests/ is the exit-gate suite
   lab.sh      one-command lab, prepare (signed scopes + vault), exit-gate

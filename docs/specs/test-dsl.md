@@ -22,6 +22,7 @@ format = "vf.test/1"
 [impact]      # declared impact; the executor checks it against what fired
 [replay]      # how many clean sessions and attempts
 [subtest]     # only when test.kind = "subtest"
+[[receiver]]  # stand-ins for the victim's systems on vf's listener (§7a)
 ```
 
 ## 3. `[test]`
@@ -56,6 +57,7 @@ Types: `principal`, `door`, `string`, `integer`. A `template` leaves `value` out
 
 - `{name}` → a parameter, or a value captured by an **earlier** step.
 - `{canary:label}` → a fresh canary for the label (§8).
+- `{oob.token}`, `{oob.url}`, `{oob.host}`, `{oob.mail}`, `{oob.hook.<receiver>}` → this session's addresses on vf's listener (§7a). A parameter can't be named `oob`.
 - `{{` and `}}` → literal braces.
 - Placeholders are allowed in `claim`, `path`, `query` values, `json` string values and `headers` values. Nowhere else.
 
@@ -76,6 +78,9 @@ Types: `principal`, `door`, `string`, `integer`. A `template` leaves `value` out
 | `capture` | table name → path | Values to capture from the JSON response. Path subset: `$.a.b`, `$.a[0].b` |
 | `require` | `{ status = [..] }` | A **precondition**, not an oracle. If it fails the run is a `Lead` (inconclusive), never a refutation and never a finding |
 | `expect` | oracle (§7) | Required for every role except `setup` and `cleanup` |
+| `sign` | `{ scheme = "hmac_sha256", key, header, prefix }` | Optional, only on a door of kind `infrastructure`: adds `header: prefix + hex(HMAC-SHA256(key, exact body bytes))`. Needs a `json` body. The header can't be `authorization`, `cookie`, `host`, `content-type` or `proxy-*` |
+| `rotates` | canary label | Only on `cleanup`: this step rotates that credential canary (§8) |
+| `ok_if` | `fired`, `not_fired` | Required on `cleanup_check`, nowhere else |
 
 **Roles** say what a step's oracle means. The oracle always measures "was the protected data or action observed"; the role decides whether firing is good or bad.
 
@@ -90,7 +95,12 @@ Types: `principal`, `door`, `string`, `integer`. A `template` leaves `value` out
 | `intent_door` | any | `intent: strictest_door { door, denied = !fired }` | does not fire (the stricter door denies) |
 | `breadth` | any | allows `high` impact (§9) | fires |
 | `probe` | ≥ 1 in a `subtest` | sub-test result (§10) | — |
+| `impact_baseline` | any, before the `impact` steps; needs an `impact` step | the impact channel works for the legitimate party (e.g. the app's genuine delivery verifies at the owner's endpoint) | fires |
+| `impact` | any, after the `crossing`; runs only in sessions where the crossing fired | `impact.exercised`; with `level = "observed"`, the level stands only if every impact step fired in every session it ran in and every `impact_baseline` fired (§9) | fires (the consequence happened) |
 | `cleanup` | any | `cleanup.verified` (every cleanup `require` passed) | — |
+| `cleanup_check` | any, after a `cleanup` step | `cleanup.verified` also needs its oracle to match `ok_if` (e.g. the leaked secret no longer signs) | matches `ok_if` |
+
+Cleanup and cleanup_check steps run together in file order after everything else, even after a stop.
 
 ## 7. Oracles
 
@@ -106,12 +116,32 @@ expect = { oracle = "exact_value", json_path = "$.role", equals = "admin" }
 | `value_present` | A captured value appears in the response body as a **whole token** (not inside a longer run of letters and digits: `1007` doesn't match `10070`) | 1 |
 | `exact_value` | The JSON value at `json_path` equals `equals` exactly | 1 |
 | `record_present` | Some JSON object in the response, at any depth, has **every** field in `fields` with exactly that value (string values may hold placeholders): `{ oracle = "record_present", fields = { username = "{canary:u}", admin = true } }` | 1 |
-| `oob_callback` | The campaign listener received a callback tagged with the canary | 2 |
+| `oob_callback` | vf's listener received something for **this session's token** carrying the canary: an HTTP callback, a DNS query, a mail, or a delivery to a receiver. A delivery to a verifying receiver counts only if its signature verified (one that didn't settles it as not fired). Waits up to 3 s | 2 |
 | `browser_beacon` | A real browser executed the beacon for the canary | 3 |
 
 **There is no status-code oracle.** A step that only checks `require.status` proves nothing.
 
 A state change is not a separate oracle. In a `state_cross_principal` test, the `attack` step writes as the attacker, and the `crossing` step reads the result back as a **different** principal with `exact_value` or `canary_present`. The static check enforces that the `crossing` step's `as` differs from the `attack` step's `as`.
+
+## 7a. vf's listener: placeholders and receivers
+
+Each session gets a run token ([infrastructure spec](infrastructure.md) §2). With the scope's `[infrastructure]`:
+
+| Placeholder | Value |
+|---|---|
+| `{oob.token}` | the token, for paths on an `infrastructure` door: `path = "/h/{oob.token}/owner-endpoint"` |
+| `{oob.url}` | `<public_base>/c/<token>`: a callback URL to plant in the target (SSRF, link previews, webhooks) |
+| `{oob.host}` | `<token>.<zone>`: a name whose lookup is recorded |
+| `{oob.mail}` | `<token>@<domain>`: an inbox |
+| `{oob.hook.<id>}` | `<public_base>/h/<token>/<id>`: the URL of receiver `<id>` |
+
+```toml
+[[receiver]]
+id = "owner-endpoint"
+verify = { scheme = "hmac_sha256", key = "{canary:secret}", header = "X-Twinlab-Signature", prefix = "sha256=" }
+```
+
+A receiver stands in for a system the victim owns. `verify.key` may use parameters and canaries only (it's resolved before the first step). The twin lab's `f6f-forged-delivery.vft.toml` is the worked example: the owner points the webhook at the receiver, a genuine delivery verifies (`impact_baseline`), the member reads the secret (`crossing`) and signs a forged delivery with it (`impact`, `sign = { key = "{leaked}" … }`), and cleanup rotates the secret and checks that the app's next delivery no longer verifies under the leaked one (`cleanup_check`, `ok_if = "not_fired"`).
 
 ## 8. Canaries
 
@@ -123,6 +153,7 @@ note = { owner = "{owner}", field = "invoice.note" }
 - Format: `vfc` followed by 16 characters of lowercase base32 (`a-z`, `2-7`): 80 bits, e.g. `vfc7k2qxm4fz9...`. Letters and digits only, so they survive HTML escaping, URL encoding and case folding.
 - Value: the first 10 bytes of `HMAC-SHA256(campaign_key, owner | field | run_id | label)`, base32-encoded. Unguessable without the campaign key, and the same run regenerates the same canary for replay.
 - The registry records `canary → (owner, field, run_id, step)`. Finding a canary in a response served to someone other than its owner is the cross-principal signal.
+- `credential = true` marks a canary that is a credential (`secret = { owner = "{owner}", field = "webhook.signing_secret", credential = true }`). If a `crossing` or `impact` oracle fires on it, the attacker obtained it, and the finding is held (G11) unless a cleanup step with `rotates = "secret"` succeeded in every session.
 
 ## 9. `[impact]`
 
@@ -140,6 +171,8 @@ The executor, not the author, has the last word:
 - `level = "observed"` stands only if the `crossing` step fired. If it didn't, the test is `Refuted` anyway.
 - A test that reads a capability without exercising it (e.g. reads a signing secret) must declare `inferred`. The static check rejects `observed` with a non-`none` `subsequent` unless a step exercised that subsequent system.
 - `high` on any axis requires a `breadth` step that fired. Otherwise it's lowered to `low`.
+- With `impact` steps, `observed` has to be earned: every impact step fired in every session it ran in, and every `impact_baseline` fired. Otherwise the level drops to `inferred` (and the severity caps with it). A test with impact steps must declare `observed`.
+- Subsequent-system impact counts only through an `impact` step whose `oob_callback` or `browser_beacon` oracle fired (`impact.exercised`).
 - `boundary_only` can't be declared. It's what the executor records when only `require` checks passed.
 
 ## 10. `[subtest]`
@@ -185,6 +218,8 @@ Run at parse time, all reported together with the field path:
 - no forbidden headers, no absolute URLs in `path`;
 - all parameters bound unless `kind` is `template`, or `subtest` (a sub-test is bound from its parent candidate at run time);
 - `[subtest]` present if and only if `kind = "subtest"`;
+- receivers: unique ids; `{oob.hook.<id>}` names a declared receiver; `sign` and `verify` headers allowed, keys resolvable, `sign` only with a `json` body;
+- `impact` after the `crossing`, `impact_baseline` before the `impact` steps, `cleanup_check` after a `cleanup` step, `ok_if` exactly on `cleanup_check`, `rotates` only on `cleanup` and only for a `credential` canary; no impact roles in a sub-test;
 - limits: ≤ 64 steps, `attempts` 1–200, `clean_sessions` 2–10 for a `test` and 1–10 otherwise.
 
-Checks against a scope (`validate_against(scope)`): every principal and door exists, and every door's base is in scope.
+Checks against a scope (`validate_against(scope)`): every principal and door exists, and every door's base is in scope; a test that uses vf's listener needs `[infrastructure]`; `sign` only on a step whose door is `kind = "infrastructure"`.

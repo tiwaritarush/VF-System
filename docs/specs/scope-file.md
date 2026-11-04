@@ -25,6 +25,7 @@ format = "vf.scope/1"
 [[principal]]    # test principals (one or more)
 [[account]]      # per-tenant account state: plan + features (one or more)
 [[door]]         # known doors to resources (zero or more; recon adds more later)
+[infrastructure] # vf's own listener: callbacks, webhook receivers, DNS, mail (optional)
 ```
 
 ## 3. Fields
@@ -118,8 +119,21 @@ A known way to reach a resource. Recon adds more in later phases, but Phase 1 te
 |---|---|---|
 | `id` | string | Unique |
 | `resource` | string | The resource type, e.g. `invoice` |
-| `kind` | `"rest"`, `"graphql"`, `"export"`, `"search"`, `"other"` | |
-| `base` | URL | Must be in scope |
+| `kind` | `"rest"`, `"graphql"`, `"export"`, `"search"`, `"other"`, `"infrastructure"` | `infrastructure`: a door on vf's own listener (below), never the target |
+| `base` | URL | Must be in scope; an `infrastructure` door must be under `[infrastructure].public_base` |
+
+### `[infrastructure]`
+
+vf's own listener (the Campaign Infrastructure Kit, [spec](infrastructure.md)). Optional; tests that use `{oob.*}`, receivers or the `oob_callback` oracle need it.
+
+| Field | Type | Rule |
+|---|---|---|
+| `http_bind` | `ip:port` | Where the HTTP listener binds |
+| `public_base` | URL | How targets reach it. Not inside the target's scope. Under `authorized`: `https` on a public host |
+| `dns` | `{ bind, zone, answer }` | Optional. A DNS listener answering every name under `zone` with the IPv4 `answer` |
+| `mail` | `{ bind, domain }` | Optional. A catch-all SMTP sink for `domain` |
+
+Requests to `public_base` aren't target requests: the kernel arms them without the target's scope rules and without write approval, and the client never sends a target credential there.
 
 ## 4. `environment = "lab"`
 

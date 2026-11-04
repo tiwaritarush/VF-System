@@ -21,6 +21,7 @@ chrono.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+vf-infra.workspace = true
 twinlab.workspace = true
 vf-http.workspace = true
 tokio.workspace = true

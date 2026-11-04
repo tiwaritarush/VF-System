@@ -35,6 +35,40 @@ pub struct ScopeFile {
     pub account: Vec<Account>,
     #[serde(default)]
     pub door: Vec<Door>,
+    /// vf's own callback listener, webhook receiver and mail sink (PLAN §0c "Campaign Infrastructure Kit").
+    pub infrastructure: Option<Infrastructure>,
+}
+
+/// The campaign's own infrastructure: where vf listens and the public URL targets reach it on.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Infrastructure {
+    /// Local address the HTTP listener binds, e.g. `127.0.0.1:9911` or `0.0.0.0:443` behind a TLS proxy.
+    pub http_bind: String,
+    /// The URL targets and browsers use to reach the listener. `https` and a public host under `authorized`.
+    pub public_base: String,
+    pub dns: Option<DnsListener>,
+    pub mail: Option<MailSink>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DnsListener {
+    /// UDP address to bind, e.g. `0.0.0.0:53`.
+    pub bind: String,
+    /// The zone delegated to this listener: every name under it is answered and recorded.
+    pub zone: String,
+    /// The A record returned for every name in the zone.
+    pub answer: std::net::Ipv4Addr,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MailSink {
+    /// TCP address the catch-all SMTP sink binds.
+    pub bind: String,
+    /// The catch-all domain: every address `@domain` is accepted.
+    pub domain: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -246,6 +280,9 @@ pub enum DoorKind {
     Export,
     Search,
     Other,
+    /// vf's own listener (`[infrastructure].public_base`). Not the target: credentials are never sent there,
+    /// and requests to it need no write approval.
+    Infrastructure,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -304,6 +341,21 @@ impl ScopeFile {
     }
 
     /// In scope = at least one `in` rule matches and no `out` rule matches.
+    /// True if `url` is on vf's own listener (same origin as `[infrastructure].public_base`, under its path).
+    pub fn is_infrastructure(&self, url: &Url) -> bool {
+        let Some(base) = self.infrastructure.as_ref().and_then(|i| Url::parse(&i.public_base).ok()) else {
+            return false;
+        };
+        url.scheme() == base.scheme()
+            && url.host_str().map(str::to_ascii_lowercase) == base.host_str().map(str::to_ascii_lowercase)
+            && url.port_or_known_default() == base.port_or_known_default()
+            && {
+                let prefix = base.path().trim_end_matches('/');
+                let path = url.path();
+                path == prefix || path.starts_with(&format!("{prefix}/"))
+            }
+    }
+
     pub fn is_in_scope(&self, url: &Url) -> bool {
         self.scope.in_rules.iter().any(|r| r.matches(url)) && !self.scope.out.iter().any(|r| r.matches(url))
     }
@@ -320,6 +372,7 @@ impl ScopeFile {
         self.validate_accounts(&mut is);
         self.validate_principals(&mut is);
         self.validate_doors(&mut is);
+        self.validate_infrastructure(&mut is);
         is.into_result()
     }
 
@@ -481,13 +534,83 @@ impl ScopeFile {
             if !seen.insert(&d.id) {
                 is.push(format!("door[{n}].id"), format!("duplicate door \"{}\"", d.id));
             }
-            match Url::parse(&d.base) {
-                Ok(u) if self.is_in_scope(&u) => {}
-                Ok(_) => is.push(format!("door[{n}].base"), "not in scope"),
-                Err(e) => is.push(format!("door[{n}].base"), format!("invalid URL: {e}")),
+            match (Url::parse(&d.base), d.kind == DoorKind::Infrastructure) {
+                (Ok(u), true) if self.is_infrastructure(&u) => {}
+                (Ok(_), true) => is.push(
+                    format!("door[{n}].base"),
+                    "an infrastructure door must be under [infrastructure].public_base",
+                ),
+                (Ok(u), false) if self.is_infrastructure(&u) => {
+                    is.push(format!("door[{n}].base"), "vf's own listener needs kind = \"infrastructure\"")
+                }
+                (Ok(u), false) if self.is_in_scope(&u) => {}
+                (Ok(_), false) => is.push(format!("door[{n}].base"), "not in scope"),
+                (Err(e), _) => is.push(format!("door[{n}].base"), format!("invalid URL: {e}")),
             }
         }
     }
+
+    fn validate_infrastructure(&self, is: &mut Issues) {
+        let Some(i) = &self.infrastructure else { return };
+        let addr = |path: &str, v: &str, is: &mut Issues| {
+            if v.parse::<std::net::SocketAddr>().is_err() {
+                is.push(path, format!("expected host:port with an IP address, got \"{v}\""));
+            }
+        };
+        addr("infrastructure.http_bind", &i.http_bind, is);
+        match Url::parse(&i.public_base) {
+            Err(e) => is.push("infrastructure.public_base", format!("invalid URL: {e}")),
+            Ok(u) => {
+                if u.query().is_some() || u.fragment().is_some() {
+                    is.push("infrastructure.public_base", "no query or fragment");
+                }
+                if self.is_in_scope(&u) {
+                    is.push("infrastructure.public_base", "must not be inside the target's scope");
+                }
+                // Browsers block pages from reaching private addresses, and an authorized target can't reach
+                // the tester's loopback: receivers for real campaigns are public, over TLS (PLAN §0c).
+                if self.scope.environment == Environment::Authorized {
+                    let host = u.host_str().unwrap_or_default().trim_matches(['[', ']']).to_ascii_lowercase();
+                    let private = host == "localhost"
+                        || host.ends_with(".localhost")
+                        || host.parse::<std::net::IpAddr>().is_ok_and(|ip| match ip {
+                            std::net::IpAddr::V4(v) => v.is_loopback() || v.is_private() || v.is_link_local(),
+                            std::net::IpAddr::V6(v) => v.is_loopback() || (v.segments()[0] & 0xfe00) == 0xfc00,
+                        });
+                    if u.scheme() != "https" || private {
+                        is.push(
+                            "infrastructure.public_base",
+                            "under an authorized scope it must be https on a public host",
+                        );
+                    }
+                }
+            }
+        }
+        if let Some(d) = &i.dns {
+            addr("infrastructure.dns.bind", &d.bind, is);
+            if !is_dns_name(&d.zone) {
+                is.push("infrastructure.dns.zone", "must be a lowercase DNS name");
+            }
+        }
+        if let Some(m) = &i.mail {
+            addr("infrastructure.mail.bind", &m.bind, is);
+            if !is_dns_name(&m.domain) {
+                is.push("infrastructure.mail.domain", "must be a lowercase DNS name");
+            }
+        }
+    }
+}
+
+fn is_dns_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 200
+        && s.split('.').all(|l| {
+            !l.is_empty()
+                && l.len() <= 63
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+                && l.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
 }
 
 impl Rule {
@@ -588,6 +711,48 @@ mod tests {
 
     fn url(s: &str) -> Url {
         Url::parse(s).unwrap()
+    }
+
+    const INFRA: &str = r#"
+[infrastructure]
+http_bind = "127.0.0.1:9911"
+public_base = "http://127.0.0.1:9911/vf"
+
+[[door]]
+id = "oob"
+resource = "listener"
+kind = "infrastructure"
+base = "http://127.0.0.1:9911/vf"
+"#;
+
+    #[test]
+    fn infrastructure_is_separate_from_the_target_and_public_for_real_campaigns() {
+        let s = ScopeFile::load(&format!("{EXAMPLE}{INFRA}")).unwrap();
+        assert!(s.is_infrastructure(&url("http://127.0.0.1:9911/vf/h/x/y")));
+        assert!(!s.is_infrastructure(&url("http://127.0.0.1:9911/other")), "outside the base path");
+        assert!(!s.is_infrastructure(&url("http://127.0.0.1:9911/vfoo/c/x")), "a prefix isn't a path segment");
+        assert!(!s.is_infrastructure(&url("http://127.0.0.1:8081/vf/h/x/y")), "the target is never infrastructure");
+        assert!(!s.is_in_scope(&url("http://127.0.0.1:9911/vf/c/x")), "and the listener is never the target");
+
+        let err = |text: String| match ScopeFile::load(&text) {
+            Err(LoadError::Invalid(is)) => is.to_string(),
+            other => panic!("expected invalid, got {other:?}"),
+        };
+        // A door on the listener has to say so; an infrastructure door has to be on the listener.
+        let e = err(format!("{EXAMPLE}{}", INFRA.replace(r#"kind = "infrastructure""#, r#"kind = "rest""#)));
+        assert!(e.contains("needs kind = \"infrastructure\""), "{e}");
+        let e = err(format!(
+            "{EXAMPLE}{}",
+            INFRA.replace("\nbase = \"http://127.0.0.1:9911/vf\"", "\nbase = \"http://127.0.0.1:8081/api\"")
+        ));
+        assert!(e.contains("must be under [infrastructure].public_base"), "{e}");
+        // Under an authorized scope the listener must be public and over TLS.
+        let authorized = EXAMPLE.replace(r#"environment = "lab""#, r#"environment = "authorized""#);
+        let e = err(format!("{authorized}{INFRA}"));
+        assert!(e.contains("https on a public host"), "{e}");
+        // The listener can't be inside the target's own scope.
+        let e = err(format!("{EXAMPLE}{}", INFRA.replace("http://127.0.0.1:9911/vf", "http://127.0.0.1:8081/vf")));
+        assert!(e.contains("must not be inside the target's scope"), "{e}");
     }
 
     #[test]

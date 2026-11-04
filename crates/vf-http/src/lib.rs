@@ -351,7 +351,8 @@ impl Client {
                 .map_err(|_| HttpError::Transport("unparsable IP host".into()))?;
             check_resolved_ip(ip, self.scope.scope.environment)?;
         }
-        let cred = self.credential_for(&intent.principal)?;
+        // Never send a target credential to vf's own listener.
+        let cred = if req.infrastructure() { None } else { self.credential_for(&intent.principal)? };
 
         if let Some(last) = self.last_sent {
             let next = last + self.min_interval;

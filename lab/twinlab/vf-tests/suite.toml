@@ -54,6 +54,13 @@ scenario = "F6"
 test = "f6-readable-secret.vft.toml"
 subtests = []
 
+# The same bug with the consequence exercised: a delivery forged with the leaked secret is accepted.
+[[case]]
+scenario = "F6"
+test = "f6f-forged-delivery.vft.toml"
+subtests = []
+expect_vulnerable = "vulnerable_forged"
+
 [[case]]
 scenario = "T1"
 test = "t1-account-settings.vft.toml"

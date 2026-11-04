@@ -10,7 +10,9 @@
 //! Everything the gates see is assembled here from what actually happened on the wire. Nothing comes from
 //! a model, and the test author's declarations (impact) are checked against the oracles (DSL spec §9).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::time::Duration;
 
 use chrono::Utc;
 use serde_json::{Value, json};
@@ -23,7 +25,7 @@ use vf_core::evidence::{
     ImpactLevel, IntentSignal, LibraryVersion, Limitation, OracleKind, OracleResult, Oracles, Origin, ReplayEvidence,
     ScopeCheck, SubTestKind, SubTestRecord, SubTestResult, SubTestStatus,
 };
-use vf_core::scope::{CapabilityClass, FeatureState, ScopeFile};
+use vf_core::scope::{CapabilityClass, FeatureState, Infrastructure, ScopeFile};
 use vf_http::{Client, Exchange};
 use vf_ledger::{Kind, Ledger, LedgerError};
 use vf_oracle::{Bindings, Response, canary, evaluate};
@@ -32,6 +34,9 @@ pub use vf_policy::{Approver, DenyWrites, LabAutoApprove};
 use vf_verify::{GateContext, Outcome};
 
 pub mod suite;
+
+/// How long an `oob_callback` oracle waits for the callback to arrive.
+pub const OOB_WAIT: Duration = Duration::from_secs(3);
 
 pub struct RunConfig<'a> {
     /// Keys the canaries. Random per campaign; never logged.
@@ -144,6 +149,16 @@ struct Observed {
     cleanup_ok: bool,
     ledger_refs: Vec<String>,
     subtests: Vec<SubTestRecord>,
+    impact: Tally,
+    /// Sessions where impact steps ran (the crossing fired), and where all of them fired.
+    impact_sessions: u32,
+    impact_sessions_fired: u32,
+    /// An impact_baseline step didn't fire in some session: the impact channel isn't shown to work.
+    impact_baseline_failed: bool,
+    /// Credential canaries the attacker saw (a crossing or impact oracle fired on them).
+    obtained: BTreeSet<String>,
+    /// Credential canary → rotated by a cleanup step in every session so far.
+    rotated: BTreeMap<String, bool>,
 }
 
 pub struct Executor<'a> {
@@ -160,6 +175,8 @@ pub struct Executor<'a> {
     decision_ref: Option<String>,
     /// Ledger `seq` range of the last run, first to last entry.
     last_range: Option<(u64, u64)>,
+    /// vf's own listener (the Infrastructure Kit), when the scope declares one and it's running.
+    infra: Option<(Arc<vf_infra::Store>, Infrastructure)>,
 }
 
 impl<'a> Executor<'a> {
@@ -177,7 +194,14 @@ impl<'a> Executor<'a> {
             writes: 0,
             decision_ref: None,
             last_range: None,
+            infra: None,
         }
+    }
+
+    /// Use a running Infrastructure Kit for `{oob.*}`, receivers and the `oob_callback` oracle.
+    pub fn with_infra(mut self, infra: &vf_infra::Infra) -> Self {
+        self.infra = Some((infra.store(), infra.config().clone()));
+        self
     }
 
     /// Record one episode per run in `log` (PLAN §4.5).
@@ -288,6 +312,9 @@ impl<'a> Executor<'a> {
         for session in 0..test.replay.clean_sessions {
             let run_id = format!("{}-{session}", cfg.run_nonce);
             let mut b = Bindings { canaries: self.canaries(test, &base, &run_id, cfg), values: base.clone() };
+            if test.uses_infrastructure() {
+                self.prepare_infra(test, &mut b, &run_id, cfg)?;
+            }
             let main = self.session(test, subtests, &candidate, &mut b, session, &mut obs, cfg).await;
             let cleanup = self.cleanup(test, &b, session, &mut obs, cfg).await;
             for r in [main, cleanup] {
@@ -313,6 +340,43 @@ impl<'a> Executor<'a> {
         let e = self.ledger.append(Kind::Gate, json!({"stage": "gates", "outcome": outcome}))?;
         self.decision_ref = Some(e.hash);
         Ok(RunReport::Gated { outcome, evidence: Box::new(evidence) })
+    }
+
+    /// Give the session its run token and `{oob.*}` values, and set up its receivers (DSL spec §7a).
+    fn prepare_infra(
+        &mut self,
+        test: &TestFile,
+        b: &mut Bindings,
+        run_id: &str,
+        cfg: &RunConfig<'_>,
+    ) -> Result<(), ExecError> {
+        let Some((store, config)) = &self.infra else {
+            return Err(ExecError::Config(format!(
+                "{} needs vf's listener: the scope declares [infrastructure], but the Infrastructure Kit isn't running",
+                test.test.id
+            )));
+        };
+        let token = vf_infra::token(&cfg.campaign_key, run_id);
+        let ids: Vec<String> = test.receiver.iter().map(|r| r.id.clone()).collect();
+        b.values.extend(vf_infra::run_values(config, &token, &ids));
+        let mut registered = Vec::new();
+        for r in &test.receiver {
+            let verify = match &r.verify {
+                None => None,
+                Some(v) => Some(vf_infra::Verify {
+                    header: v.header.clone(),
+                    prefix: v.prefix.clone(),
+                    key: b
+                        .resolve(&v.key)
+                        .map_err(|e| ExecError::Config(format!("receiver {}: {e}", r.id)))?
+                        .into_bytes(),
+                }),
+            };
+            registered.push(json!({"id": r.id, "verifies": verify.as_ref().map(|v| v.header.clone())}));
+            store.register_receiver(&token, &r.id, verify);
+        }
+        self.ledger.append(Kind::Note, json!({"event": "infrastructure", "token": token, "receivers": registered}))?;
+        Ok(())
     }
 
     fn candidate(&self, test: &TestFile, base: &BTreeMap<String, String>, nonce: &str) -> Result<Candidate, ExecError> {
@@ -371,8 +435,17 @@ impl<'a> Executor<'a> {
     ) -> Result<(), Halt> {
         let mut crossing_fired = false;
         let mut baseline_all = true;
+        let (mut impact_ran, mut impact_all, mut impact_baseline_all) = (false, true, true);
         let mut subtests_done = session != 0;
-        for step in test.step.iter().filter(|s| s.role != StepRole::Cleanup) {
+        for step in test.step.iter().filter(|s| !matches!(s.role, StepRole::Cleanup | StepRole::CleanupCheck)) {
+            // An impact step exercises what the crossing obtained: without a crossing there's nothing to use.
+            if step.role == StepRole::Impact && !crossing_fired {
+                self.ledger.append(
+                    Kind::Note,
+                    json!({"event": "impact_skipped", "step": step.id, "session": session, "reason": "the crossing didn't fire"}),
+                )?;
+                continue;
+            }
             // Sub-tests ask what the attacker can learn *before* acting, so in session 0 they run after
             // setup and baseline, before the first attack, crossing or negative step changes anything.
             if !subtests_done && !matches!(step.role, StepRole::Setup | StepRole::Baseline) {
@@ -400,9 +473,16 @@ impl<'a> Executor<'a> {
                     }
                 }
                 let Some(expect) = &step.expect else { continue };
-                let (fired, r) = self.oracle(step, expect, &x, b, session, attempt)?;
+                let (fired, r) = self.judge(step, expect, &x, b, session, attempt).await?;
                 obs.ledger_refs.push(r.clone());
                 let kind = oracle_kind(expect);
+                if fired
+                    && matches!(step.role, StepRole::Crossing | StepRole::Impact)
+                    && let Expect::CanaryPresent { canary } = expect
+                    && test.canaries.get(canary).is_some_and(|c| c.credential)
+                {
+                    obs.obtained.insert(canary.clone());
+                }
                 match step.role {
                     StepRole::Baseline => {
                         obs.baseline.add(kind, fired, r);
@@ -420,6 +500,12 @@ impl<'a> Executor<'a> {
                         *obs.intent_doors.entry(door).or_default() |= fired;
                     }
                     StepRole::Breadth => obs.breadth_fired |= fired,
+                    StepRole::ImpactBaseline => impact_baseline_all &= fired,
+                    StepRole::Impact => {
+                        obs.impact.add(kind, fired, r);
+                        impact_ran = true;
+                        impact_all &= fired;
+                    }
                     _ => {}
                 }
             }
@@ -427,6 +513,11 @@ impl<'a> Executor<'a> {
         if crossing_fired {
             obs.crossing.sessions_fired += 1;
         }
+        if impact_ran {
+            obs.impact_sessions += 1;
+            obs.impact_sessions_fired += u32::from(impact_all);
+        }
+        obs.impact_baseline_failed |= !impact_baseline_all;
         obs.baseline_failed |= !baseline_all;
         if !subtests_done {
             self.subtests(subtests, candidate, b, obs, cfg).await?;
@@ -462,26 +553,42 @@ impl<'a> Executor<'a> {
         obs: &mut Observed,
         cfg: &mut RunConfig<'_>,
     ) -> Result<(), Halt> {
-        for step in test.step.iter().filter(|s| s.role == StepRole::Cleanup) {
+        for step in test.step.iter().filter(|s| matches!(s.role, StepRole::Cleanup | StepRole::CleanupCheck)) {
             if b.resolve(&step.path).is_err() {
                 self.ledger
                     .append(Kind::Cleanup, json!({"step": step.id, "skipped": "nothing to clean: capture absent"}))?;
+                if let Some(c) = &step.rotates {
+                    obs.rotated.insert(c.clone(), false);
+                }
                 continue;
             }
-            match self.exchange(step, b, session, 0, cfg).await {
+            let ok = match self.exchange(step, b, session, 0, cfg).await {
                 Ok(x) => {
-                    let ok = match &step.require {
+                    let mut ok = match &step.require {
                         Some(req) => req.status.contains(&x.status),
                         None => (200..300).contains(&x.status),
                     };
-                    obs.cleanup_ok &= ok;
-                    self.ledger.append(Kind::Cleanup, json!({"step": step.id, "status": x.status, "ok": ok}))?;
+                    let mut entry = json!({"step": step.id, "status": x.status});
+                    // A cleanup check: its oracle has to come out the way `ok_if` says.
+                    if let (Some(expect), Some(ok_if)) = (&step.expect, step.ok_if) {
+                        let (fired, r) = self.judge(step, expect, &x, b, session, 0).await?;
+                        obs.ledger_refs.push(r);
+                        ok &= fired == (ok_if == FiredCondition::Fired);
+                        entry["check"] = json!({"fired": fired, "ok_if": ok_if});
+                    }
+                    entry["ok"] = json!(ok);
+                    self.ledger.append(Kind::Cleanup, entry)?;
+                    ok
                 }
                 Err(Halt::Stop(reason)) => {
-                    obs.cleanup_ok = false;
                     self.ledger.append(Kind::Cleanup, json!({"step": step.id, "ok": false, "reason": reason}))?;
+                    false
                 }
                 Err(fatal) => return Err(fatal),
+            };
+            obs.cleanup_ok &= ok;
+            if let Some(c) = &step.rotates {
+                *obs.rotated.entry(c.clone()).or_insert(true) &= ok;
             }
         }
         Ok(())
@@ -511,6 +618,15 @@ impl<'a> Executor<'a> {
             let body = resolve_json(j, b).map_err(unbound)?;
             intent.headers.push(("content-type".into(), "application/json".into()));
             intent.body = Some(body.to_string().into_bytes());
+        }
+        // A declared signature over the exact body bytes sent (only to vf's own listener; checked statically).
+        if let Some(sig) = &step.sign {
+            if door.kind != vf_core::scope::DoorKind::Infrastructure {
+                return stop(format!("step \"{}\": only requests to vf's own listener are signed", step.id));
+            }
+            let key = b.resolve(&sig.key).map_err(unbound)?;
+            let mac = vf_infra::hmac_sha256_hex(key.as_bytes(), intent.body.as_deref().unwrap_or_default());
+            intent.headers.push((sig.header.clone(), format!("{}{mac}", sig.prefix)));
         }
         Ok(intent)
     }
@@ -553,6 +669,7 @@ impl<'a> Executor<'a> {
                 "method": format!("{:?}", i.method), "url": i.url.as_str(), "principal": i.principal,
                 "kernel_seq": armed.seq(), "approved_by": armed.approved_by(),
                 "body_sha256": sha256_hex(body), "body_len": body.len(),
+                "infrastructure": armed.infrastructure(), "signed": step.sign.is_some(),
             }),
         )?;
         self.requests += 1;
@@ -569,6 +686,58 @@ impl<'a> Executor<'a> {
             }),
         )?;
         Ok(x)
+    }
+
+    /// Evaluate a step's oracle: on the response, or (`oob_callback`) on what reached vf's listener.
+    async fn judge(
+        &mut self,
+        step: &Step,
+        expect: &Expect,
+        x: &Exchange,
+        b: &Bindings,
+        session: u32,
+        attempt: u32,
+    ) -> Result<(bool, String), Halt> {
+        match expect {
+            Expect::OobCallback { canary } => self.oob_oracle(step, canary, b, session, attempt).await,
+            _ => self.oracle(step, expect, x, b, session, attempt),
+        }
+    }
+
+    /// `oob_callback`: a record of this run's token carrying the canary reached the listener. A delivery to a
+    /// verifying receiver counts only if its signature checked out; one that didn't settles as not fired.
+    async fn oob_oracle(
+        &mut self,
+        step: &Step,
+        label: &str,
+        b: &Bindings,
+        session: u32,
+        attempt: u32,
+    ) -> Result<(bool, String), Halt> {
+        let Some((store, _)) = self.infra.clone() else {
+            return stop(format!("step \"{}\": oob_callback needs the Infrastructure Kit running", step.id));
+        };
+        let token = b.values.get("oob.token").cloned().ok_or_else(|| Halt::Stop("no run token".into()))?;
+        let Some(canary) = b.canaries.get(label).cloned() else {
+            return stop(format!("step \"{}\": canary \"{label}\" is not bound", step.id));
+        };
+        let (fired, rec) = store
+            .wait(&token, OOB_WAIT, |r| {
+                r.contains(&canary).then_some(match (&r.receiver, r.verified) {
+                    (Some(_), Some(v)) => v,
+                    _ => true,
+                })
+            })
+            .await;
+        let e = self.ledger.append(
+            Kind::Oracle,
+            json!({
+                "step": step.id, "role": step.role, "session": session, "attempt": attempt,
+                "oracle": OracleKind::OobCallback, "fired": fired, "token": canary,
+                "record": rec.as_ref().map(vf_infra::Record::summary),
+            }),
+        )?;
+        Ok((fired, e.hash))
     }
 
     fn oracle(
@@ -798,11 +967,17 @@ impl<'a> Executor<'a> {
         let declared = test.impact.as_ref().ok_or_else(|| missing("impact"))?;
         // `high` needs a breadth step that fired (DSL spec §9).
         let cap = |e: Effect| if e == Effect::High && !obs.breadth_fired { Effect::Low } else { e };
+        // With impact steps, "observed" has to be earned: they fired in every session they ran in, and the
+        // impact channel was shown to work for the legitimate party (impact_baseline).
+        let has_impact_steps = test.step.iter().any(|s| s.role == StepRole::Impact);
+        let exercised_all =
+            obs.impact_sessions > 0 && obs.impact_sessions_fired == obs.impact_sessions && !obs.impact_baseline_failed;
+        let observed = match declared.level {
+            vf_core::dsl::DeclaredLevel::Observed => !has_impact_steps || exercised_all,
+            vf_core::dsl::DeclaredLevel::Inferred => false,
+        };
         let impact = Impact {
-            level: match declared.level {
-                vf_core::dsl::DeclaredLevel::Observed => ImpactLevel::Observed,
-                vf_core::dsl::DeclaredLevel::Inferred => ImpactLevel::Inferred,
-            },
+            level: if observed { ImpactLevel::Observed } else { ImpactLevel::Inferred },
             confidentiality: cap(declared.confidentiality),
             integrity: cap(declared.integrity),
             availability: cap(declared.availability),
@@ -811,6 +986,7 @@ impl<'a> Executor<'a> {
                 integrity: cap(declared.subsequent.integrity),
                 availability: cap(declared.subsequent.availability),
             },
+            exercised: if has_impact_steps { obs.impact.result(exercised_all) } else { None },
         };
         let lineage = self
             .scope
@@ -855,8 +1031,8 @@ impl<'a> Executor<'a> {
             open_questions: Vec::new(),
             cleanup: Cleanup {
                 verified: obs.cleanup_ok && (!obs.wrote || has_cleanup_steps),
-                credentials_obtained: false,
-                credentials_rotated: false,
+                credentials_obtained: !obs.obtained.is_empty(),
+                credentials_rotated: obs.obtained.iter().all(|c| obs.rotated.get(c) == Some(&true)),
             },
             ledger_refs: obs.ledger_refs,
         })

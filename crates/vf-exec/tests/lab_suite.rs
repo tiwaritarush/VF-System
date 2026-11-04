@@ -50,7 +50,12 @@ async fn run(variant: twinlab::Variant) -> Vec<CaseResult> {
         twinlab::Variant::Vulnerable => ("twinlab-vuln", "vulnerable"),
     };
     let text = std::fs::read_to_string(dir.join("scope.toml")).unwrap();
-    let scope = ScopeFile::load(&text.replace("8081", &port.to_string()).replace("twinlab-vuln", id)).unwrap();
+    let listener = vf_infra::free_local_port().to_string();
+    let scope = ScopeFile::load(
+        &text.replace("8081", &port.to_string()).replace("9911", &listener).replace("twinlab-vuln", id),
+    )
+    .unwrap();
+    let infra = vf_infra::Infra::start(scope.infrastructure.as_ref().unwrap()).await.unwrap();
     let mut kernel = Kernel::new(scope.clone());
     kernel.arm(Utc::now(), 1).unwrap();
     let mut client = Client::new(scope.clone(), Arc::new(vault_for(&scope))).unwrap();
@@ -61,7 +66,8 @@ async fn run(variant: twinlab::Variant) -> Vec<CaseResult> {
     let _ = std::fs::remove_file(&episodes_path);
     let mut episodes = vf_brain::EpisodeLog::open(&episodes_path).unwrap();
     let results = {
-        let mut exec = Executor::new(&mut kernel, &mut client, &mut ledger).with_episodes(&mut episodes);
+        let mut exec =
+            Executor::new(&mut kernel, &mut client, &mut ledger).with_episodes(&mut episodes).with_infra(&infra);
         run_suite(&mut exec, &dir, &gt, key, &mut LabAutoApprove, [9; 32], "suite").await.unwrap()
     };
 
@@ -91,7 +97,7 @@ async fn run(variant: twinlab::Variant) -> Vec<CaseResult> {
 #[tokio::test]
 async fn vulnerable_twin_matches_ground_truth() {
     let r = run(twinlab::Variant::Vulnerable).await;
-    assert_eq!(r.iter().filter(|c| c.summary.outcome == "finding").count(), 10, "every planted bug is found");
+    assert_eq!(r.iter().filter(|c| c.summary.outcome == "finding").count(), 11, "every planted bug is found");
     assert!(r.iter().all(|c| c.mismatches.is_empty()), "vulnerable twin disagrees with ground truth:\n{}", render(&r));
 }
 

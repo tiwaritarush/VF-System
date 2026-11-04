@@ -134,11 +134,16 @@ pub struct ArmedRequest {
     intent: RequestIntent,
     seq: u64,
     approved_by: Option<String>,
+    infrastructure: bool,
 }
 
 impl ArmedRequest {
     pub fn intent(&self) -> &RequestIntent {
         &self.intent
+    }
+    /// The request goes to vf's own listener, not the target: the client sends it without credentials.
+    pub fn infrastructure(&self) -> bool {
+        self.infrastructure
     }
     /// Position in this arming window's budget.
     pub fn seq(&self) -> u64 {
@@ -207,7 +212,10 @@ impl Kernel {
         if now >= a.not_after {
             return Err(Denied::ArmingWindow("closed"));
         }
-        if !self.scope.is_in_scope(&intent.url) {
+        // vf's own listener isn't the target: the target's scope rules don't apply, but it's declared in the
+        // same signed scope, and nothing else outside the target's scope is reachable.
+        let infrastructure = self.scope.is_infrastructure(&intent.url);
+        if !infrastructure && !self.scope.is_in_scope(&intent.url) {
             return Err(Denied::OutOfScope(intent.url.to_string()));
         }
         if !self.scope.policy.allow_classes.contains(&intent.class) || intent.class == CapabilityClass::C5 {
@@ -224,7 +232,8 @@ impl Kernel {
         if self.sent >= self.scope.limits.max_requests {
             return Err(Denied::BudgetExhausted(self.sent));
         }
-        let approved_by = if intent.method.changes_state() || intent.write {
+        // A write to vf's own listener changes nothing on the target, so it needs no approval.
+        let approved_by = if !infrastructure && (intent.method.changes_state() || intent.write) {
             match approval {
                 None => return Err(Denied::NeedsApproval(intent.digest())),
                 Some(ap) if ap.digest != intent.digest() => return Err(Denied::ApprovalMismatch),
@@ -235,7 +244,7 @@ impl Kernel {
         };
         let seq = self.sent;
         self.sent += 1;
-        Ok(ArmedRequest { intent, seq, approved_by })
+        Ok(ArmedRequest { intent, seq, approved_by, infrastructure })
     }
 }
 
@@ -279,6 +288,27 @@ mod tests {
 
     fn get(url: &str) -> RequestIntent {
         RequestIntent::new(Method::Get, Url::parse(url).unwrap(), "B_member", CapabilityClass::C2)
+    }
+
+    #[test]
+    fn vf_own_listener_is_reachable_without_approval_and_flagged() {
+        let infra = "\n[infrastructure]\nhttp_bind = \"127.0.0.1:9911\"\npublic_base = \"http://127.0.0.1:9911\"\n";
+        let mut k = Kernel::new(ScopeFile::load(&format!("{SCOPE}{infra}")).unwrap());
+        let now: DateTime<Utc> = "2026-11-04T12:00:00Z".parse().unwrap();
+        k.arm(now, 2).unwrap();
+        let mut post = RequestIntent::new(
+            Method::Post,
+            Url::parse("http://127.0.0.1:9911/h/t/r").unwrap(),
+            "B_member",
+            CapabilityClass::C2,
+        );
+        post.body = Some(b"{}".to_vec());
+        let a = k.authorize(post, now, None).unwrap();
+        assert!(a.infrastructure() && a.approved_by().is_none(), "no approval: nothing on the target changes");
+        let target = k.authorize(get("http://127.0.0.1:8081/api/v1/invoices/1"), now, None).unwrap();
+        assert!(!target.infrastructure());
+        // Anything else outside the target's scope is still denied.
+        assert!(matches!(k.authorize(get("http://127.0.0.1:9912/h/t/r"), now, None), Err(Denied::OutOfScope(_))));
     }
 
     #[test]
