@@ -1,0 +1,36 @@
+[package]
+name = "vf-recon"
+description = "Recon Engine: the Asset Graph (hosts, origins, endpoints, parameters) from the signed scope, a kernel-governed crawler (HTML, JS bundles, robots, sitemaps, OpenAPI, CSP), the Traffic Bus, discovery and tool leads; versioned snapshots and change watch."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+vf-core.workspace = true
+vf-policy.workspace = true
+vf-http.workspace = true
+vf-ledger.workspace = true
+vf-session.workspace = true
+vf-kb.workspace = true
+vf-bus.workspace = true
+vf-fabric.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+thiserror.workspace = true
+url.workspace = true
+chrono.workspace = true
+rusqlite.workspace = true
+regex.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+twinlab.workspace = true
+axum.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true

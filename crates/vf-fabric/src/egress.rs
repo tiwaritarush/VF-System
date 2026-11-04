@@ -310,8 +310,8 @@ async fn tunnel<S: AsyncRead + AsyncWrite + Unpin + Send>(
         return refuse(r.get_mut(), "out of scope; vf doesn't connect to it").await;
     }
     // Resolve once, check every address, then connect to the checked one (no second lookup to rebind).
-    let addrs: Vec<SocketAddr> = match tokio::net::lookup_host((host.as_str(), port)).await {
-        Ok(a) => a.collect(),
+    let addrs: Vec<SocketAddr> = match vf_http::resolve(&host, port).await {
+        Ok(a) => a,
         Err(_) => {
             refused(&st, target).await;
             return refuse(r.get_mut(), "doesn't resolve").await;

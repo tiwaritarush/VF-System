@@ -277,7 +277,10 @@ impl Kernel {
             }
         };
         // A write to vf's own listener changes nothing on the target, so it needs no approval.
-        let approved_by = if !infrastructure && !login && (intent.method.changes_state() || intent.write) {
+        // A GET the scope says changes state counts as a write.
+        let unsafe_get = self.scope.is_unsafe_get(&intent.url);
+        let approved_by = if !infrastructure && !login && (intent.method.changes_state() || intent.write || unsafe_get)
+        {
             match approval {
                 None => return Err(Denied::NeedsApproval(intent.digest())),
                 Some(ap) if ap.digest != intent.digest() => return Err(Denied::ApprovalMismatch),
@@ -352,6 +355,33 @@ mod tests {
 
     fn get(url: &str) -> RequestIntent {
         RequestIntent::new(Method::Get, Url::parse(url).unwrap(), "B_member", CapabilityClass::C2)
+    }
+
+    #[test]
+    fn a_get_the_scope_says_writes_needs_approval_like_any_write() {
+        let scope = SCOPE.replace(
+            "rating_scale = [\"cvss4\"]",
+            "rating_scale = [\"cvss4\"]\nunsafe_get = [\"http://127.0.0.1:8081/api/v1/export/projects\", \"http://127.0.0.1:8081/api/v1/keys/\"]",
+        );
+        let mut k = Kernel::new(ScopeFile::load(&scope).unwrap());
+        let now: DateTime<Utc> = "2026-11-04T12:00:00Z".parse().unwrap();
+        k.arm(now, 2).unwrap();
+        for u in ["http://127.0.0.1:8081/api/v1/export/projects", "http://127.0.0.1:8081/api/v1/keys/k1"] {
+            assert!(matches!(k.authorize(get(u), now, None), Err(Denied::NeedsApproval(_))), "{u}");
+        }
+        assert!(
+            k.authorize(get("http://127.0.0.1:8081/api/v1/export/projects2"), now, None).is_ok(),
+            "exact unless it ends in /"
+        );
+        assert!(k.authorize(get("http://127.0.0.1:8081/api/v1/invoices"), now, None).is_ok());
+        let intent = get("http://127.0.0.1:8081/api/v1/export/projects");
+        let ap = Approval::for_digest(intent.digest(), "operator");
+        assert_eq!(k.authorize(intent, now, Some(&ap)).unwrap().approved_by(), Some("operator"));
+        let bad = SCOPE.replace(
+            "rating_scale = [\"cvss4\"]",
+            "rating_scale = [\"cvss4\"]\nunsafe_get = [\"http://203.0.113.1/x\"]",
+        );
+        assert!(ScopeFile::load(&bad).is_err(), "it must be in scope");
     }
 
     #[test]

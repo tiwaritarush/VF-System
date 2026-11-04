@@ -2,12 +2,12 @@
 //! sanitized (control characters removed, length capped) and tagged with the tool it came from. There is no
 //! path from here to a finding: a lead has to be turned into a test with an oracle and pass the gates.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 /// What a tool saw. Never a finding.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Lead {
     /// Stable: sha256 over tool, template and target.
     pub id: String,
@@ -21,7 +21,7 @@ pub struct Lead {
     pub provenance: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LeadKind {
     /// A live URL and what it answered (httpx).

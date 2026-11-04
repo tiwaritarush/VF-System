@@ -83,6 +83,8 @@ pub fn router_with(variant: Variant, options: Options) -> Router {
         .route("/lab/reset", post(reset))
         .route("/lab/mailbox/{user}", get(mailbox))
         .route("/lab/sessions/expire", post(expire_sessions))
+        .merge(crate::site::routes())
+        .layer(axum::middleware::from_fn(crate::site::hosts))
         .with_state(app)
 }
 

@@ -17,9 +17,26 @@ granted_by = "lab owner"
 [[scope.in]]
 url = "http://127.0.0.1:8081/"
 
+# The twin's subdomains (status., admin., docs., api.): a wildcard, so recon finds each host itself.
+[[scope.in]]
+host = "*.twin.localhost"
+ports = [8081]
+
 [[scope.out]]
 url = "http://127.0.0.1:8081/lab/"
 note = "lab control endpoints (reset, mailbox) are not test surface"
+
+[[scope.out]]
+url = "http://status.twin.localhost:8081/lab/"
+
+[[scope.out]]
+url = "http://admin.twin.localhost:8081/lab/"
+
+[[scope.out]]
+url = "http://docs.twin.localhost:8081/lab/"
+
+[[scope.out]]
+url = "http://api.twin.localhost:8081/lab/"
 
 [policy]
 allow_classes = ["C0", "C1", "C2"]

@@ -240,6 +240,17 @@ impl FileVault {
 
 // ---------------- DNS ----------------
 
+/// Resolve `host`: `localhost` and every name under `.localhost` are loopback (RFC 6761 §6.3, as browsers
+/// treat them), so a lab can name its subdomains without a hosts file; anything else goes to the system
+/// resolver. Callers still run [`check_resolved_ip`] on every address (an authorized scope refuses loopback).
+pub async fn resolve(host: &str, port: u16) -> std::io::Result<Vec<SocketAddr>> {
+    let h = host.trim_end_matches('.').to_ascii_lowercase();
+    if h == "localhost" || h.ends_with(".localhost") {
+        return Ok(vec![SocketAddr::from(([127, 0, 0, 1], port))]);
+    }
+    Ok(tokio::net::lookup_host((host, port)).await?.collect())
+}
+
 /// Resolves with the system resolver, then refuses the whole lookup if **any** address is disallowed,
 /// so a name can't mix an allowed and a forbidden address.
 struct CheckedResolver {
@@ -251,7 +262,7 @@ impl reqwest::dns::Resolve for CheckedResolver {
         let env = self.env;
         let host = name.as_str().to_string();
         Box::pin(async move {
-            let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 0)).await?.collect();
+            let addrs: Vec<SocketAddr> = resolve(&host, 0).await?;
             if addrs.is_empty() {
                 return Err(format!("{host} did not resolve").into());
             }

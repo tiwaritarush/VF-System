@@ -1,0 +1,774 @@
+# The twin lab's surface (vf.lab-assets/1): every asset a recon of the twin should find, and the planted
+# bugs each one hosts. The same on both twins. `tests/assets.rs` checks every entry exists on the twin.
+# Generated from the router and src/site.rs; host "main" is the twin itself (127.0.0.1:<port>).
+format = "vf.lab-assets/1"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/api/v1/invoices"
+kind = "api"
+
+[[asset]]
+host = "main"
+method = "POST"
+path = "/api/v1/invoices"
+kind = "api"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/api/v1/invoices/{id}"
+kind = "api"
+bug = ["H1"]
+
+[[asset]]
+host = "main"
+method = "DELETE"
+path = "/api/v1/invoices/{id}"
+kind = "api"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/api/v2/invoices/{id}"
+kind = "api"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/pay/{tenant}/invoices"
+kind = "api"
+
+[[asset]]
+host = "main"
+method = "POST"
+path = "/api/v1/projects"
+kind = "api"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/api/v1/projects/{id}"
+kind = "api"
+
+[[asset]]
+host = "main"
+method = "DELETE"
+path = "/api/v1/projects/{id}"
+kind = "api"
+bug = ["H2"]
+
+[[asset]]
+host = "main"
+method = "DELETE"
+path = "/api/v2/projects/{id}"
+kind = "api"
+
+[[asset]]
+host = "main"
+method = "PUT"
+path = "/api/v1/projects/{id}/notes"
+kind = "api"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/api/v1/export/projects"
+kind = "api"
+bug = ["F1"]
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/api/v1/events"
+kind = "api"
+
+[[asset]]
+host = "main"
+method = "POST"
+path = "/api/v1/events"
+kind = "api"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/api/v1/events/{id}"
+kind = "api"
+bug = ["F2"]
+
+[[asset]]
+host = "main"
+method = "DELETE"
+path = "/api/v1/events/{id}"
+kind = "api"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/api/v1/keys"
+kind = "api"
+
+[[asset]]
+host = "main"
+method = "POST"
+path = "/api/v1/keys"
+kind = "api"
+bug = ["F3", "F4", "F5"]
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/api/v1/keys/{id}"
+kind = "api"
+
+[[asset]]
+host = "main"
+method = "DELETE"
+path = "/api/v1/keys/{id}"
+kind = "api"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/api/v1/webhooks"
+kind = "api"
+bug = ["F6"]
+
+[[asset]]
+host = "main"
+method = "PUT"
+path = "/api/v1/webhooks/{id}"
+kind = "api"
+
+[[asset]]
+host = "main"
+method = "PUT"
+path = "/api/v1/webhooks/{id}/secret"
+kind = "api"
+
+[[asset]]
+host = "main"
+method = "POST"
+path = "/api/v1/webhooks/{id}/ping"
+kind = "api"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/api/v1/account"
+kind = "api"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/api/v1/account/settings"
+kind = "api"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/api/v1/me"
+kind = "api"
+
+[[asset]]
+host = "main"
+method = "PATCH"
+path = "/api/v1/me"
+kind = "api"
+bug = ["H3"]
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/api/v1/users"
+kind = "api"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/api/v1/directory"
+kind = "api"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/api/v1/users/{name}"
+kind = "api"
+
+[[asset]]
+host = "main"
+method = "POST"
+path = "/auth/login"
+kind = "api"
+
+[[asset]]
+host = "main"
+method = "POST"
+path = "/auth/login/mfa"
+kind = "api"
+
+[[asset]]
+host = "main"
+method = "POST"
+path = "/auth/magic-link"
+kind = "api"
+
+[[asset]]
+host = "main"
+method = "POST"
+path = "/auth/magic/{token}"
+kind = "api"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/api/v1/activity"
+kind = "api"
+bug = ["B1"]
+
+[[asset]]
+host = "admin.twin.localhost"
+method = "PUT"
+path = "/api/v1/users/{name}/role"
+kind = "api"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/pricing"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/about"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/careers"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/security"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/login"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/app/"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/blog"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/changelog"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/legal/terms"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/legal/privacy"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/getting-started"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/invoices"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/projects"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/api-keys"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/webhooks"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/sso"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/billing"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/exports"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/notifications"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/roles"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/security"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/data-retention"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/integrations"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/mobile"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/keyboard-shortcuts"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/troubleshooting"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/rate-limits"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/glossary"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/accessibility"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/contact"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/audit-log"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/teams"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/custom-fields"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/tags"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/search"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/dashboards"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/reports"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/currencies"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/taxes"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/payments"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/refunds"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/recurring-invoices"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/email-templates"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/branding"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/domains"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/two-factor"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/sessions"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/password-policy"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/deleting-your-account"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/help/status-page"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/blog/introducing-twinbill"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/blog/faster-exports"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/blog/api-v2"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/blog/webhooks-are-here"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/blog/sso-for-everyone"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/blog/dark-mode"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/blog/new-pricing"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/blog/security-update-2026"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/blog/mobile-app"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/blog/recurring-invoices"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/blog/custom-domains"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/blog/audit-logs"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/blog/eu-data-residency"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/blog/team-workspaces"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/blog/keyboard-first"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/blog/status-page"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/blog/two-factor-by-default"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/blog/tax-engine"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/blog/year-in-review"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/blog/roadmap"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/static/i18n/{locale}.json"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/static/main.js"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/static/app.js"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/static/styles.css"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/static/logo.svg"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/favicon.ico"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/robots.txt"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/sitemap.xml"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/openapi.json"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/.well-known/security.txt"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/docs/roles"
+kind = "page"
+
+[[asset]]
+host = "main"
+method = "GET"
+path = "/app/activity.html"
+kind = "page"
+
+[[asset]]
+host = "status.twin.localhost"
+method = "GET"
+path = "/"
+kind = "host"
+
+[[asset]]
+host = "status.twin.localhost"
+method = "GET"
+path = "/status.json"
+kind = "page"
+
+[[asset]]
+host = "admin.twin.localhost"
+method = "GET"
+path = "/"
+kind = "host"
+
+[[asset]]
+host = "admin.twin.localhost"
+method = "GET"
+path = "/static/admin.js"
+kind = "page"
+
+[[asset]]
+host = "docs.twin.localhost"
+method = "GET"
+path = "/"
+kind = "host"
+
+[[asset]]
+host = "api.twin.localhost"
+method = "GET"
+path = "/"
+kind = "host"

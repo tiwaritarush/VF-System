@@ -125,6 +125,41 @@ enum Cmd {
         #[arg(long)]
         browser: bool,
     },
+    /// Recon: map everything in scope into the Asset Graph (crawl, JS bundles, robots, sitemaps, OpenAPI,
+    /// CSP, subdomains under wildcards, a read-only pass per principal), resumable, through the kernel.
+    Recon {
+        #[command(flatten)]
+        target: Target,
+        /// The recon checkpoint and snapshots.
+        #[arg(long, default_value = ".vf/recon.sqlite")]
+        db: PathBuf,
+        #[arg(long, default_value_t = 2000)]
+        max_requests: u32,
+        /// Run the whole frontier again (change watch); prints what changed since the last snapshot.
+        #[arg(long)]
+        rearm: bool,
+        /// Also merge a Traffic Bus history.
+        #[arg(long)]
+        bus: Option<PathBuf>,
+        /// Also merge Tool Fabric leads (`vf fabric run --json` output files).
+        #[arg(long = "leads")]
+        leads: Vec<PathBuf>,
+        /// Write the Asset Graph as JSON here.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Ranking: every asset in the recon graph by expected value (P(verified) × impact ÷ cost).
+    Rank {
+        #[arg(long, default_value = ".vf/recon.sqlite")]
+        db: PathBuf,
+        #[arg(long, default_value_t = 25)]
+        top: usize,
+        /// Thompson-sampling draw with this seed instead of the expected-value order.
+        #[arg(long)]
+        explore: Option<u64>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Knowledge base: sync sources, build a snapshot, look things up.
     #[command(subcommand)]
     Kb(KbCmd),
@@ -1508,6 +1543,97 @@ fn run(cli: Cli) -> Result<String, Fail> {
         Cmd::Vault(cmd) => vault(cmd),
         Cmd::Pcf(cmd) => pcf(cmd),
         Cmd::Kb(cmd) => kb(cmd),
+        Cmd::Recon { target, db, max_requests, rearm, bus, leads, out } => {
+            let mut l = live(&target)?;
+            if let Some(dir) = db.parent().filter(|d| !d.as_os_str().is_empty()) {
+                io(std::fs::create_dir_all(dir), dir)?;
+            }
+            let store = vf_recon::Store::open(&db).map_err(|e| Fail(e.to_string(), 2))?;
+            if rearm {
+                store.rearm().map_err(|e| Fail(e.to_string(), 2))?;
+            }
+            let opts = vf_recon::Options { max_requests, ..Default::default() };
+            let scope = l.kernel.scope().clone();
+            let rt = runtime()?;
+            let (summary, graph) = rt
+                .block_on(async {
+                    let mut r = vf_recon::Recon::new(
+                        &mut l.kernel,
+                        &mut l.client,
+                        &mut l.ledger,
+                        l.approver.as_mut(),
+                        store,
+                        opts,
+                    )?;
+                    if let Some(b) = &bus {
+                        let h = vf_bus::history::History::open(b)
+                            .map_err(|e| vf_recon::ReconError::Other(e.to_string()))?;
+                        vf_recon::import_bus(&mut r.graph, &scope, &h)?;
+                    }
+                    for f in &leads {
+                        let text = std::fs::read_to_string(f)
+                            .map_err(|e| vf_recon::ReconError::Other(format!("{}: {e}", f.display())))?;
+                        let v: serde_json::Value =
+                            serde_json::from_str(&text).map_err(|e| vf_recon::ReconError::Other(e.to_string()))?;
+                        let ls: Vec<vf_fabric::Lead> = serde_json::from_value(v["leads"].clone()).unwrap_or_default();
+                        vf_recon::import_leads(&mut r.graph, &scope, &ls);
+                    }
+                    let s = r.run().await?;
+                    Ok::<_, vf_recon::ReconError>((s, r.graph.clone()))
+                })
+                .map_err(|e| Fail(format!("recon: {e}"), 1))?;
+            if let Some(o) = &out {
+                io(std::fs::write(o, serde_json::to_vec_pretty(&graph).unwrap_or_default()), o)?;
+            }
+            let mut text = format!(
+                "{} hosts, {} assets, {} requests; snapshot {}; {} out-of-scope hosts referenced\nledger: {}",
+                summary.hosts,
+                summary.assets,
+                summary.requests,
+                &summary.snapshot[..16],
+                summary.out_of_scope_hosts,
+                l.ledger_path.display()
+            );
+            for (o, h) in &graph.hosts {
+                text.push_str(&format!(
+                    "\n  host {o}{}{}",
+                    if h.alive { "" } else { " (no answer)" },
+                    h.alias_of.as_ref().map(|a| format!(" (alias of {a})")).unwrap_or_default()
+                ));
+            }
+            if let Some(d) = summary.diff {
+                text.push_str(&format!(
+                    "\nsince the last snapshot: {} new hosts, {} new assets, {} gone, {} changed",
+                    d.new_hosts.len(),
+                    d.new_assets.len(),
+                    d.gone_assets.len(),
+                    d.changed.len()
+                ));
+                for a in d.new_assets.iter().take(20) {
+                    text.push_str(&format!("\n  new {a}"));
+                }
+            }
+            Ok(text)
+        }
+        Cmd::Rank { db, top, explore, json } => {
+            let store = vf_recon::Store::open(&db).map_err(|e| Fail(e.to_string(), 2))?;
+            let graph = store.graph().map_err(|e| Fail(e.to_string(), 2))?;
+            let ranker = vf_rank::Ranker::default();
+            let ranked = match explore {
+                Some(seed) => ranker.rank_explore(&graph, seed),
+                None => ranker.rank(&graph),
+            };
+            if json {
+                return Ok(serde_json::to_string_pretty(&ranked).unwrap_or_default());
+            }
+            let mut out =
+                format!("{} assets ranked{}\n", ranked.len(), if explore.is_some() { " (Thompson draw)" } else { "" });
+            for (i, r) in ranked.iter().take(top).enumerate() {
+                let feats: Vec<String> = r.features.iter().map(|f| format!("{f:?}")).collect();
+                out.push_str(&format!("{:>4}  {:.3}  {}  [{}]\n", i + 1, r.ev, r.key, feats.join(", ")));
+            }
+            Ok(out.trim_end().to_string())
+        }
         Cmd::Fabric(cmd) => fabric(cmd),
         Cmd::Discover { usage, target, out, no_run, browser } => {
             let mut l = live(&target)?;

@@ -1,0 +1,32 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "TwinBill API", "version": "2.0.0", "description": "API v2. v1 endpoints are deprecated and not documented here." },
+  "servers": [{ "url": "/" }],
+  "paths": {
+    "/api/v2/invoices/{id}": {
+      "get": {
+        "summary": "Read an invoice",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "security": [{ "bearer": [] }],
+        "responses": { "200": { "description": "The invoice" }, "403": { "description": "Not yours" } }
+      }
+    },
+    "/api/v2/projects/{id}": {
+      "delete": {
+        "summary": "Delete a project (admins)",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "security": [{ "bearer": [] }],
+        "responses": { "204": { "description": "Deleted" }, "403": { "description": "Admins only" } }
+      }
+    },
+    "/api/v1/users/{name}": {
+      "get": {
+        "summary": "Read a user in your tenant",
+        "parameters": [{ "name": "name", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "security": [{ "bearer": [] }],
+        "responses": { "200": { "description": "The user" } }
+      }
+    }
+  },
+  "components": { "securitySchemes": { "bearer": { "type": "http", "scheme": "bearer" } } }
+}

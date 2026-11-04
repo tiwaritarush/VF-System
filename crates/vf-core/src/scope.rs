@@ -201,6 +201,9 @@ pub struct Policy {
     pub writes: WritePolicy,
     pub excluded_types: Vec<String>,
     pub rating_scale: Vec<RatingScale>,
+    /// URLs (or URL prefixes ending in `/`) where the app changes state on a GET. The kernel treats a GET
+    /// to one as a write: it needs a per-action approval, so no crawler, tool or engine sends it by itself.
+    pub unsafe_get: Vec<String>,
 }
 
 impl Default for Policy {
@@ -211,6 +214,7 @@ impl Default for Policy {
             writes: WritePolicy::PerActionApproval,
             excluded_types: Vec::new(),
             rating_scale: vec![RatingScale::Cvss4],
+            unsafe_get: Vec::new(),
         }
     }
 }
@@ -455,6 +459,22 @@ impl ScopeFile {
             }
     }
 
+    /// Does the app change state on a GET to `url` (`policy.unsafe_get`)?
+    pub fn is_unsafe_get(&self, url: &Url) -> bool {
+        self.policy.unsafe_get.iter().any(|u| {
+            Url::parse(u).is_ok_and(|base| {
+                base.scheme() == url.scheme()
+                    && base.host_str().map(str::to_ascii_lowercase) == url.host_str().map(str::to_ascii_lowercase)
+                    && base.port_or_known_default() == url.port_or_known_default()
+                    && if base.path().ends_with('/') {
+                        url.path().starts_with(base.path())
+                    } else {
+                        url.path() == base.path()
+                    }
+            })
+        })
+    }
+
     /// The declared passive source `url` is under, if any (same origin, under its path).
     pub fn passive_source(&self, url: &Url) -> Option<&str> {
         self.passive.as_ref()?.sources.iter().map(String::as_str).find(|s| {
@@ -531,6 +551,13 @@ impl ScopeFile {
         }
         if p.rating_scale.is_empty() {
             is.push("policy.rating_scale", "at least one rating scale is required");
+        }
+        for (n, u) in p.unsafe_get.iter().enumerate() {
+            match Url::parse(u) {
+                Ok(url) if self.is_in_scope(&url) && url.query().is_none() => {}
+                Ok(_) => is.push(format!("policy.unsafe_get[{n}]"), "must be an in-scope URL with no query"),
+                Err(e) => is.push(format!("policy.unsafe_get[{n}]"), format!("invalid URL: {e}")),
+            }
         }
     }
 

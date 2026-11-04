@@ -20,6 +20,9 @@ url = "http://127.0.0.1:5001/"
 
 [policy]
 allow_classes = ["C0", "C1", "C2"]
+# VAmPI recreates its database on a GET: the kernel treats it as a write (approval), so nothing sends it
+# by itself; the V1 test's cleanup step uses it with an approval.
+unsafe_get = ["http://127.0.0.1:5001/createdb"]
 
 [limits]
 requests_per_second = 50

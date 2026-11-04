@@ -2534,6 +2534,8 @@ dependencies = [
  "vf-model",
  "vf-pcf",
  "vf-policy",
+ "vf-rank",
+ "vf-recon",
  "vf-report",
  "vf-verify",
 ]
@@ -2748,6 +2750,51 @@ dependencies = [
 [[package]]
 name = "vf-probe"
 version = "0.1.0"
+
+[[package]]
+name = "vf-rank"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "serde",
+ "serde_json",
+ "tokio",
+ "toml",
+ "twinlab",
+ "vf-core",
+ "vf-http",
+ "vf-ledger",
+ "vf-policy",
+ "vf-recon",
+]
+
+[[package]]
+name = "vf-recon"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "hex",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "tokio",
+ "toml",
+ "twinlab",
+ "url",
+ "vf-bus",
+ "vf-core",
+ "vf-fabric",
+ "vf-http",
+ "vf-kb",
+ "vf-ledger",
+ "vf-policy",
+ "vf-session",
+]
 
 [[package]]
 name = "vf-report"

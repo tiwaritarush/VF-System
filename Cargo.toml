@@ -28,6 +28,8 @@ vf-kb = { path = "crates/vf-kb" }
 vf-model = { path = "crates/vf-model" }
 vf-browser = { path = "crates/vf-browser" }
 vf-fabric = { path = "crates/vf-fabric" }
+vf-recon = { path = "crates/vf-recon" }
+vf-rank = { path = "crates/vf-rank" }
 twinlab = { path = "lab/twinlab" }
 
 serde = { version = "1.0", features = ["derive"] }
@@ -43,6 +45,7 @@ url = "2.5"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
 clap = { version = "4.5", features = ["derive"] }
 axum = "0.8"
+regex = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "time"] }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
