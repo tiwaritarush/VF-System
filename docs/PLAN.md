@@ -2,7 +2,7 @@
 
 Rust. Default-deny. For authorized testing only. Every finding ships as an executable proof.
 
-Flowcharts of the whole engine: [ENGINE_FLOW.md](ENGINE_FLOW.md).
+Flowcharts of the whole engine: [ENGINE_FLOW.md](ENGINE_FLOW.md). Phase 0 specs: [docs/specs/](specs/README.md). Decisions: [docs/adr/](adr/).
 
 ---
 
@@ -48,10 +48,10 @@ Maps **everything in scope** over hours, paced by the kernel's budget so it stay
 
 | Stage | What | Tool classes |
 |---|---|---|
-| R0 Passive | Subdomains from certificate transparency, DNS, web archives, public code mentions of in-scope domains | C1 |
-| R1 Validate | Resolve, filter to scope, liveness, low-rate port check, tech fingerprinting | C2 |
-| R2 Surface | Crawl; browser capture per test principal (BrowserOS Neo); JS bundle analysis (oxc); API schemas (OpenAPI/GraphQL); find all **doors** to each resource | C0/C2 |
-| R3 Change watch | Re-runs on a schedule and diffs: new subdomains, new JS bundle hashes, new endpoints | C1/C2 |
+| Recon-0 Passive | Subdomains from certificate transparency, DNS, web archives, public code mentions of in-scope domains | C1 |
+| Recon-1 Validate | Resolve, filter to scope, liveness, low-rate port check, tech fingerprinting | C2 |
+| Recon-2 Surface | Crawl; browser capture per test principal (BrowserOS Neo); JS bundle analysis (oxc); API schemas (OpenAPI/GraphQL); find all **doors** to each resource | C0/C2 |
+| Recon-3 Change watch | Re-runs on a schedule and diffs: new subdomains, new JS bundle hashes, new endpoints | C1/C2 |
 
 Output: the **Asset Graph** (hosts → apps → doors → endpoints → parameters → objects → principals), versioned so every later decision can cite the recon snapshot it used. Recon is resumable: a crash after hour 6 doesn't restart from zero.
 
@@ -61,7 +61,7 @@ Every asset and surface gets an **expected value score**:
 
 `EV = P(verified finding | features) × evidence-based impact ÷ expected cost`
 
-- **P(…)** comes from the Brain's learned model (§4), seeded by KB priors (§4b) and simple signals: object IDs in URLs, multi-tenant markers, many doors to the same resource, admin/internal routes found in JS, file handling, freshly changed code (R3), versions with known-exploited CVEs.
+- **P(…)** comes from the Brain's learned model (§4), seeded by KB priors (§4b) and simple signals: object IDs in URLs, multi-tenant markers, many doors to the same resource, admin/internal routes found in JS, file handling, freshly changed code (Recon-3), versions with known-exploited CVEs.
 - An **exploration bonus** (Thompson sampling) keeps it from only chasing the obvious, so it still learns about less-tested surface.
 - Ranking is **live**: every verified result, refuted hypothesis or proven-secure cell re-scores the list.
 
@@ -98,7 +98,7 @@ Produces a **Campaign Plan**: an ordered DAG of **plays**. A play is an engine r
 Each play carries its expected value, budget, required approvals and depth tier.
 
 How it spends those hours:
-0. **R2 Depth readiness** (§0c): contract pre-read plus per-play principals, feature state and infrastructure, *before* proposing Tier 2+ plays. (R1 Launch readiness already passed before recon.)
+0. **R2 Depth readiness** (§0c): run the same per-play check the scheduler enforces, so the plan never proposes a Tier 2+ play that would fail it (contract pre-read, per-play principals, feature state, infrastructure). R1 Launch readiness already passed before recon.
 1. **Coverage gap analysis** against the WSTG checklist and ASVS requirements for this stack.
 2. **Candidate methodologies** from several sources: Technique Library, Brain priors, episodic memory of similar apps, and LLM proposals (several models can propose, and none decides).
 3. **Value estimation** of each plan using the Brain's models and **off-policy estimates from past episodes**: how did plans like this do on apps like this?
@@ -172,7 +172,7 @@ These are the failure modes seen in practice with general-purpose agent harnesse
 | Failure seen in practice | Root cause | vf mechanism |
 |---|---|---|
 | Tests 1–2 of 5 scope items; fixates on one | The LLM chooses where to spend time, and gets attached to the first thing it sees | **Scope Coverage Ledger + fair scheduler** |
-| `*.company.com` treated as one site; no real subdomain recon | Recon is left to the agent's initiative | **Wildcards are first-class recon targets** (§0b ①); every discovered in-scope host is its own ledger entry |
+| `*.company.com` treated as one site; no real subdomain recon | Recon is left to the agent's initiative | **Wildcards are first-class recon targets** (§0b ①, Recon-0); every discovered in-scope host is its own ledger entry |
 | Superficial: login box, a few pokes | No systematic model of the surface | Engines work from the Asset Graph and Access Lattice cell by cell, not by impression |
 | Doesn't really capture, repeat, intercept or modify requests | Proxy is an optional tool the agent may or may not drive | **Traffic Bus**: every request from browser, tools and engines flows through vf's own proxy; replay and mutation are engine primitives |
 | Bad tool judgment; doesn't know what to do next | Tool choice is a guess per turn | Tools are chosen by the Method Engine + Brain from measured usefulness (§5b), not per-turn guessing |
@@ -210,9 +210,9 @@ These are the failure modes seen in practice with general-purpose agent harnesse
   | Phase | Traffic on the bus | Oracle channels available |
   |---|---|---|
   | **1** | vf's own engine requests, HAR import, and your own browser pointed at the proxy by hand | HTTP(S) request/response bodies and headers only |
+  | **2 (Infrastructure Kit)** | — | + out-of-band callbacks, webhook receiver, catch-all mail |
   | **3** | + automated browser capture (BrowserOS Neo / CDP) | + rendered DOM, WebSocket/SSE, browser-side events |
   | **3b** | + all sandboxed tools via the scoped egress proxy | same |
-  | **2 (Infrastructure Kit)** | — | + out-of-band callbacks, webhook receiver, catch-all mail |
 
   The proxy **UI** still comes later.
 
@@ -269,7 +269,7 @@ Every candidate must declare **who the attacker is** and **what they start with*
 | Low-privilege member | Own account in the same organization, lower role |
 | Victim-assisted | Anonymous + victim performs one normal action (clicks a link, opens a page) |
 
-The proof must be executable **using only those starting capabilities**. Three rules:
+The proof must be executable **using only those starting capabilities**. Six rules:
 
 1. **No victim secrets.** If any step uses something only the victim has (their password, session, magic link, inbox, MFA device), the candidate is **void**.
 2. **Precondition dominance.** If the attacker's preconditions already give the claimed impact or more, the finding is void. *Example: "an attacker who has the victim's magic link can race the victim to get a second session." Having the magic link already means having the account. The claimed impact adds nothing, so it is void.*
@@ -281,7 +281,7 @@ The proof must be executable **using only those starting capabilities**. Three r
 ### Severity Court + Program Policy gate
 
 - **Severity from evidence only**: `severity(&EvidenceSet) -> Rating` is a pure function. Its inputs are oracle results, the attacker model, credential lineage, ID-reachability and feature-state outcomes, measured practicality, the impact evidence level, and **Skeptic sub-test outcomes**. It outputs CVSS 4.0 and the program's rating scale. No model output, text or number, is an input. A model can't set or nudge severity.
-- **Severity Court**: the procedure that makes sure the evidence set is *complete* before the function runs. The Skeptic (§2) generates sub-tests for every metric that could be lower (attack complexity, privileges required, user interaction, scope, impact). The engine runs them, and the function then computes the rating from the results. "The lowest rating the evidence can't rule out" means: for each metric, take the most limiting value consistent with the executed sub-tests, and treat an unexecuted sub-test as limiting. The function stays pure; the Court only decides which experiments run first.
+- **Severity Court**: the procedure that makes sure the evidence set is *complete* before the function runs. The Skeptic (§2) generates sub-tests for every metric that could be lower (attack complexity, privileges required, user interaction, scope, impact). The engine runs them, and the function then computes the rating from the results. "The lowest rating the evidence can't rule out" means: for each metric, take the most limiting value consistent with the executed sub-tests. What happens to a sub-test that **didn't run** depends on what it feeds (one rule, §2): a gate input blocks the gate; a severity or claim-type input takes its most limiting value and becomes the report's caveat. The function stays pure; the Court only decides which experiments run first. Contract: [evidence-and-gates spec](specs/evidence-and-gates.md).
 - **Observed vs inferred impact.** Each impact claim carries an evidence level:
 
   | Level | Meaning | Severity effect |
@@ -312,12 +312,14 @@ There are **two** readiness gates. This is the single definition; every other se
 - feature/plan state recorded per test account;
 - the Infrastructure Kit pieces the campaign will need (callback, receiver, IdP, mail) are reachable.
 
-**R2: Depth readiness. Before any Tier 2+ play, at the start of every Method Engine planning pass (§0b ⑤).**
+**R2: Depth readiness. Per play, before any Tier 2+ play is scheduled.**
+
+R2 is enforced by the **play scheduler** (`vf-coverage`), so it works from Phase 3c onward, before the Method Engine exists. Once the Method Engine lands (Phase 4c), it calls the same check as step 0 of every planning pass (§0b ⑤) so it never proposes a play that would fail.
 - the **contract pre-read** below is done for the surfaces in the plan;
 - feature/plan state is confirmed for the specific controls the plays will test;
 - each play's specific principal pair and infrastructure exist (e.g. "a second low-privilege member in tenant B").
 
-Recon and Tier 1 can run once R1 passes. A play that fails R2 isn't scheduled; the others continue.
+Recon and Tier 1 can run once R1 passes. A play that fails R2 isn't scheduled and raises a readiness request; the others continue.
 
 If either gate finds something missing, vf produces a **short readiness request** for you ("need a second low-privilege member in tenant B") instead of more plans.
 
@@ -348,6 +350,18 @@ Every finding report opens with four lines, in this order:
 Evidence, steps and the PCF follow. Weak findings are downgraded or dropped automatically, never argued for. The cockpit's status lines use the same order: strongest verified result first, then what's missing.
 
 ## 1. The four core engines (the real moat)
+
+### Foundation: the Access Lattice (`vf-model::lattice`)
+
+The Access Lattice is the explicit, cell-by-cell record of authorization behavior that Tier 2 works through and the other engines build on.
+
+- A **cell** is `(principal, action, object, door)`: e.g. "member B, read, invoice #A-17, REST `/v2/invoices/{id}`". Cells are generated from the Asset Graph (objects and doors) × the campaign's principals × the actions each door exposes.
+- Each cell has a state: `untested`, `allowed`, `denied`, `proven-secure` (denied with oracle-backed negative control), or `contradiction` (allowed where a stricter door or the owner-only baseline says it shouldn't be).
+- Cells are filled by Traffic Bus experiments (`replay(req, as=B)`, `swap_object`, `change_door`), each one logged.
+- **Lattice gaps** (`untested` cells) and **contradictions** are the no-model source of hypotheses (§4.4). **Lattice coverage %** is cells tested ÷ cells in scope, per Coverage Ledger entry.
+- It's the exhaustive baseline. Policy Learning (Engine 3) later fills it with fewer requests by choosing the most informative cells; Phase 5's exit gate is measured against this exhaustive matrix.
+
+Built in Phase 3, together with the Flow Graph.
 
 ### Engine 1: Canary Flow Graph (black-box information flow)
 
@@ -396,7 +410,7 @@ Multi-step flows (signup → verify → onboard; cart → checkout → confirm; 
 
 - Use **active automata learning**. The **L#** algorithm (Vaandrager et al., TACAS 2022) is the current state of the art, and **ALEX/LearnLib** has already shown automata learning against web apps and JSON APIs.
 - **Choosing the input alphabet** (which user actions matter) is the hardest open problem here. It's solved **deterministically by default**, with a model as an optional improver:
-  - **Default (no model): capture-derived action clustering.** Every captured request and UI action is normalized to an abstract action key: `method + route template + operation identity (GraphQL operation name / form id / DOM action target) + principal role`. Identical keys merge into one action, with concrete values parameterized. Actions that never change observable state (read-only, idempotent responses) are dropped from the workflow alphabet. The result is a finite alphabet straight from the Traffic Bus history.
+  - **Default (no model): capture-derived action clustering.** Every captured request and UI action is normalized to an abstract action key: `method + route template + operation identity (GraphQL operation name / form id / DOM action target) + principal role`. Identical keys merge into one action, with concrete values parameterized. Reads are **not** dropped blindly: in L# they're often what tells two states apart, and a read can itself be the violation (a receipt or download reachable before payment). A read-only action is dropped only if, **by experiment**, its response doesn't vary across the states reached so far (replayed before and after each state-changing action, compared on a normalized response). Reads whose response varies by state stay in the alphabet. The result is a finite alphabet straight from the Traffic Bus history.
   - **Optional model refinement**: a model may propose merging, splitting or dropping actions. Each proposal is applied only if the learned model is still consistent with the captured traces, and the Brain scores it like any other proposal.
   - The clustering rules are versioned engine code and get better through the same champion/challenger gate as everything else.
 - The learned model is checked against **declared or mined invariants** ("confirm is only reachable after payment succeeded"). Any path violating an invariant becomes a candidate, verified by replaying the exact path with state oracles.
@@ -417,7 +431,10 @@ All four engines feed the same pipeline. Nothing becomes a finding without it.
   - a precondition probe (e.g. "can the attacker list this object ID through any door?").
 
   Each sub-test declares **which gate or severity input its outcome affects** (intent → G8; ID source → attack complexity; feature state → claim type). The engine runs them; the **outcomes** join the evidence set. The Skeptic's prose never reaches a gate or the severity function.
-  - A sub-test that can't be executed becomes an **Open Question**, which blocks the gate as usual.
+  - **If a fixed-library sub-test can't be executed**, the effect depends on what it feeds:
+    - a **gate input** (e.g. intent → G8) becomes an **Open Question**, which blocks the gate as usual;
+    - a **severity or claim-type input** (e.g. ID source → attack complexity, feature state → claim type) takes its **most limiting value**, and that limitation becomes the report's caveat. It doesn't block the finding.
+  - **Model-proposed sub-tests must be runnable to count.** They're schema-checked against the DSL and pre-checked for scope, budget and existing principals. One that fails either check is rejected, logged against that model's scorecard, and has **no effect** on any gate or rating. A model can't block or cap findings by proposing tests that can't run.
   - A sub-test can only **settle a limitation**: confirm it (the rating stays limited) or rule it out with executed evidence. Proposing sub-tests never moves the rating by itself; only their executed outcomes do.
   - **No-model fallback**: a fixed, versioned library of standard sub-tests per oracle class (shared-org check, public-by-design flag, documented-behavior lookup, ID-source probe, feature-state check) runs even when no LLM is configured. A model only *adds* sub-tests on top.
 - **Tamper-evident timeline.** The ledger root can be anchored in a public transparency log, giving a timestamp of discovery for duplicate disputes.
@@ -499,7 +516,7 @@ Models only get a narrow, typed job list:
 | `propose_hypotheses` | model snapshot (Flow Graph, doors, lattice gaps) | ranked hypotheses with expected oracle |
 | `choose_alphabet` | captured UI actions | candidate action set for a workflow |
 | `draft_test` | hypothesis + DSL schema | a DSL test (never raw traffic) |
-| `skeptic` | a candidate + intent signals | benign explanations as checkable sub-tests |
+| `skeptic` | a candidate + intent signals | typed sub-tests (DSL experiment, intent lookup, precondition probe), each tagged with the gate or severity input it affects (§2) |
 | `summarize` | a verified PCF | human-readable report text |
 
 Every model output is:
@@ -727,7 +744,7 @@ The class is part of the signed manifest, so a tool can't run under a lower clas
         └─── approvals ── vf-agent (planner + skeptic, never decides)
 ```
 
-Crates: `vf-policy`, `vf-core`, `vf-http`, `vf-oracle`, `vf-verify`, `vf-ledger`, `vf-pcf`, `vf-model` (`flow`, `intent`, `policy`, `workflow`), `vf-capture`, `vf-sensors`, `vf-brain` (episode log, bandits, priors, Technique Library, scorecards, champion/challenger), `vf-orchestrator` (typed model jobs, provider-agnostic), `vf-kb` (CVE/CWE/CAPEC/OWASP/NIST knowledge graph, snapshots), `vf-fabric` (tool manifests, from-source builds, sandbox runner, scoped egress proxy, parsers), `vf-recon` (Asset Graph, resumable long-running recon), `vf-rank` (EV scoring, live re-ranking), `vf-memory` (Target Dossier, four memory types), `vf-method` (Campaign Plan DAG, receding-horizon re-planning), `vf-search` (SearXNG + local KB + docs + code search, guardrails), `vf-bus` (Traffic Bus: MITM proxy, HTTP history, replay/mutate primitives, Caido/Burp import-export), `vf-session` (Session Keeper), `vf-coverage` (Scope Coverage Ledger + fair scheduler), `vf-supervisor` (watchdog), `vf-cli`, later `vf-proxy` and a Tauri UI.
+Crates: `vf-policy`, `vf-core`, `vf-http`, `vf-oracle`, `vf-verify`, `vf-ledger`, `vf-pcf`, `vf-model` (`lattice`, `flow`, `intent`, `policy`, `workflow`), `vf-capture`, `vf-sensors`, `vf-brain` (episode log, bandits, priors, Technique Library, scorecards, champion/challenger), `vf-orchestrator` (typed model jobs, provider-agnostic), `vf-kb` (CVE/CWE/CAPEC/OWASP/NIST knowledge graph, snapshots), `vf-fabric` (tool manifests, from-source builds, sandbox runner, scoped egress proxy, parsers), `vf-recon` (Asset Graph, resumable long-running recon), `vf-rank` (EV scoring, live re-ranking), `vf-memory` (Target Dossier, four memory types), `vf-method` (Campaign Plan DAG, receding-horizon re-planning), `vf-search` (SearXNG + local KB + docs + code search, guardrails), `vf-bus` (Traffic Bus: MITM proxy, HTTP history, replay/mutate primitives, Caido/Burp import-export), `vf-session` (Session Keeper), `vf-coverage` (Scope Coverage Ledger + fair scheduler), `vf-supervisor` (watchdog), `vf-cli`, later `vf-proxy` and a Tauri UI.
 
 `vf-brain` reads only from `vf-ledger` (verified outcomes) and never from model output directly. `vf-orchestrator` cannot write to `vf-brain`.
 
@@ -752,13 +769,13 @@ Crates: `vf-policy`, `vf-core`, `vf-http`, `vf-oracle`, `vf-verify`, `vf-ledger`
 
 | Phase | Weeks | Build | Exit gate |
 |---|---|---|---|
-| 0 | 1–2 | Lab (crAPI, VAmPI, Juice Shop, 3 hand-built twin apps **+ the field-pattern twins and traps from §3**), specs for DSL + PCF; **review `ldbb`** (ledger format, report linter, 75 tests) and reuse what fits | One-command lab; twins differ only by the fix |
-| 1 | 3–8 | Kernel, typestate gates (incl. **Attacker Model & Precondition gate** with **credential lineage, ID reachability, feature state**, and **observed/inferred** evidence levels), HTTP vault, canary + state oracles, ledger, **Traffic Bus (`vf-bus`) core: HTTP(S) only** (engine requests, HAR import, manual browser via proxy), durable job queue, CLI, **episode log from day one** | All exit checks use **HTTP-channel oracles only** (canary in response bodies, state change read back over HTTP); browser, WebSocket, email and callback channels are *not* required until Phases 2–3. Known lab BOLAs verified; **0 on twins**; planted "absurd precondition" traps (e.g. magic-link race) all voided; field-pattern twins: lineage, ID-source and feature-state cases downgraded correctly; **gate test suite proves a lead is never reported as a finding** |
-| 2 | 9–11 | PCF bundles + `vf replay`, Severity Court, Program Policy gate (exclusions + VRT mapping), Session Keeper, **caveat-first report template**, **Campaign Infrastructure Kit** (public callback + webhook receiver, test IdP, catch-all mail), secret rotation in cleanup | A second person reproduces every finding with their own accounts; excluded types never reported; severity never above evidence; every report opens with claim / principal / caveat / decision |
+| 0 | 1–2 | Lab (crAPI, VAmPI, Juice Shop, 3 hand-built twin apps **+ the field-pattern twins and traps from §3**); the four Phase 0 specs in [docs/specs/](specs/README.md): **scope file, EvidenceSet + gate contract, test DSL, PCF**; **review `ldbb`** (ledger format, report linter, 75 tests) and reuse what fits | One-command lab; twins differ only by the fix; every spec has a machine-checked example |
+| 1 | 3–8 | Kernel, typestate gates (incl. **Attacker Model & Precondition gate** with **credential lineage, ID reachability, feature state**, and **observed/inferred** evidence levels), HTTP vault, canary + state oracles, ledger, **Traffic Bus (`vf-bus`) core: HTTP(S) only** (engine requests, HAR import, manual browser via proxy), durable job queue, CLI, **episode log from day one**, **Skeptic standard sub-test library v0** (ID-source probe, feature-state check, shared-org check). Credential lineage and feature/plan state come **by hand from the scope file** until R1 automates them (Phase 3c). **G8 stand-in until Intent Mining (Phase 4)**: a hand-written strictest-door pair executed over HTTP, or `lab_ground_truth` intent accepted only when the scope's environment is `lab` ([ADR 0001](adr/0001-phase1-intent-stand-in.md)) | All exit checks use **HTTP-channel oracles only** (canary in response bodies, state change read back over HTTP); browser, WebSocket, email and callback channels are *not* required until Phases 2–3. Known lab BOLAs verified; **0 on twins**; planted "absurd precondition" traps (e.g. magic-link race) all voided; field-pattern twins: lineage, ID-source and feature-state cases downgraded correctly; **gate test suite proves a lead is never reported as a finding** |
+| 2 | 9–11 | PCF bundles + `vf replay`, Severity Court + **complete standard sub-test library** (public-by-design flag, documented-behavior lookup), Program Policy gate (exclusions + VRT mapping), Session Keeper, **caveat-first report template**, **Campaign Infrastructure Kit** (public callback + webhook receiver, test IdP, catch-all mail), secret rotation in cleanup | A second person reproduces every finding with their own accounts; excluded types never reported; severity never above evidence; every report opens with claim / principal / caveat / decision |
 | 2b | 10–13 | **`vf-kb`**: CWE, OWASP (Top 10, API Top 10, ASVS, WSTG, Cheat Sheets), NIST mappings first; then CVE/NVD/CPE, KEV, EPSS, OSV/GHSA | Every lab finding auto-tagged CWE/OWASP/ASVS/NIST; WSTG coverage report; version exposures listed separately and never counted as findings |
-| 3 | 12–18 | **Flow Graph** + BrowserOS capture **into the Traffic Bus** (adds DOM, WebSocket/SSE channels) | Finds the Phase-1 bugs with no hand-written tests; 0 on twins; browser-channel canaries detected on lab twins |
+| 3 | 12–18 | **Access Lattice** + **Flow Graph** + BrowserOS capture **into the Traffic Bus** (adds DOM, WebSocket/SSE channels) | Finds the Phase-1 bugs with no hand-written tests; 0 on fixed twins; browser-channel canaries detected on the vulnerable twins |
 | 3b | 14–20 | **`vf-fabric`**: manifest format, sandbox runner, scoped egress proxy, first ~15 C0–C2 tools with parsers, then expand toward HexStrike-level breadth | A tool given an out-of-scope target is blocked by the egress proxy; every tool's output becomes Leads only; per-template scoring live |
-| 3c | 18–24 | **`vf-recon` + `vf-rank` + `vf-memory` + `vf-search` + `vf-coverage` + `vf-supervisor`**, Lead Investigation loop, Open Questions, **Readiness gates R1/R2 (incl. contract pre-read), one-boundary plays, planning-to-evidence tracking** | Maturity **L1**: ≥ 95% of planted lab assets found; planted-bug assets ranked top 10%; **every scope item reaches its minimum tier**; private-program queries never leave the machine; a 48-hour lab campaign runs unattended without stalling |
+| 3c | 18–24 | **`vf-recon` + `vf-rank` + `vf-memory` + `vf-search` + `vf-coverage` + `vf-supervisor`**, Lead Investigation loop, Open Questions, **Readiness gates R1/R2 (incl. contract pre-read; R2 enforced by the play scheduler), one-boundary plays, planning-to-evidence tracking** | Maturity **L1**: ≥ 95% of planted lab assets found; planted-bug assets ranked top 10%; **every scope item reaches its minimum tier**; private-program queries never leave the machine; a 48-hour lab campaign runs unattended without stalling |
 | 4 | 19–24 | **Intent Mining** (UI policy + strictest door) | Correctly classifies twin "intended" traps as design questions |
 | 4b | 22–26 | **`vf-brain` v1**: bandit experiment selection, model scorecard, Technique Library + distillation, champion/challenger, no-model mode | No-model mode finds the lab bugs; a deliberately bad model can't lower the promoted Brain's score |
 | 4c | 26–30 | **`vf-method`** + depth ladder (Tiers 1–3), receding-horizon re-planning | Maturity **L2 → L3**: plans beat a fixed-order baseline on held-out apps |

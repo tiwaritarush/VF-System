@@ -20,10 +20,10 @@ flowchart TD
     end
 
     subgraph RECON["1 · Recon Engine — hours"]
-        R0["R0 Passive<br/>cert transparency, DNS, archives<br/>wildcards expanded"] --> R1["R1 Validate<br/>resolve, scope filter,<br/>liveness, fingerprint"]
-        R1 --> R2["R2 Surface<br/>crawl + browser capture via Traffic Bus<br/>JS analysis, API schemas, doors"]
+        R0["Recon-0 Passive<br/>cert transparency, DNS, archives<br/>wildcards expanded"] --> R1["Recon-1 Validate<br/>resolve, scope filter,<br/>liveness, fingerprint"]
+        R1 --> R2["Recon-2 Surface<br/>crawl + browser capture via Traffic Bus<br/>JS analysis, API schemas, doors"]
         R2 --> AG[("Asset Graph")]
-        R3["R3 Change watch<br/>scheduled re-runs"] --> AG
+        R3["Recon-3 Change watch<br/>scheduled re-runs"] --> AG
     end
 
     RDY -- "ready" --> R0
@@ -31,16 +31,19 @@ flowchart TD
     COV --> RK["2 · Rank by expected value<br/>P verified × impact ÷ cost<br/>+ minimum budget per scope item"]
     RK --> MEM["3 · Load Target Dossier into memory<br/>KB slice, past campaigns,<br/>matching techniques"]
     MEM --> T1["4 · Tier 1 basic checks<br/>all ranked items"]
-    T1 --> PRE["R2 Depth readiness<br/>contract pre-read: docs, role semantics,<br/>program brief, exclusions, disclosures<br/>+ per-play principals, feature state, infra"]
-    PRE --> ME["5 · Method Engine — hours<br/>coverage gaps vs WSTG/ASVS<br/>plays = 1 protected asset + 1 principal pair<br/>value + cost estimate"]
+    T1 --> ME["5 · Method Engine — hours<br/>step 0: contract pre-read + R2 check<br/>coverage gaps vs WSTG/ASVS<br/>plays = 1 protected asset + 1 principal pair<br/>value + cost estimate"]
     ME --> HA{"You approve<br/>the plan?"}
     HA -- "change it" --> ME
     HA -- "yes" --> PQ["Play queue<br/>ranked, per-scope minimums"]
-    PQ --> EX["6 · Execute next play<br/>Tier 2 systematic → Tier 3 deep → Tier 4 novel"]
+    PQ --> PRE{"R2 Depth readiness<br/>for this play? contract pre-read,<br/>principal pair, feature state, infra"}
+    PRE -- "missing" --> RREQ2["Readiness request to you<br/>play skipped, others continue"]
+    RREQ2 --> PQ
+    PRE -- "ready" --> EX["6 · Execute next play<br/>Tier 2 systematic → Tier 3 deep → Tier 4 novel"]
     EX --> LEAD["Lead"]
     LEAD --> GATESREF[["Lead → Finding pipeline<br/>see diagram 2"]]
     EX --> CK{"Checkpoint?<br/>every few hours<br/>or big evidence"}
-    CK -- "yes" --> RK
+    CK -- "yes" --> RR["Re-rank, live EV<br/>new assets from change watch<br/>get Tier 1 first"]
+    RR --> ME
     CK -- "no" --> PQ
 
     SUP["Supervisor<br/>stalls, loops, neglected scope,<br/>target health, planning-to-evidence ratio"] -. "reallocates" .-> PQ
@@ -72,10 +75,11 @@ flowchart TD
         SIB --> CH["Chain check<br/>does it enable more?"]
     end
 
-    CH --> SK["Skeptic → typed sub-tests<br/>model-proposed + fixed library<br/>engine runs them, outcomes → evidence set"]
+    CH --> SK["Skeptic → typed sub-tests<br/>fixed library + model-proposed<br/>engine runs them, outcomes → evidence set<br/>model-proposed and unrunnable = rejected, no effect"]
     SK --> G1
+    SK -. "library gate-input<br/>sub-test can't run" .-> QQ
 
-    subgraph GATES["Verification gates — deterministic"]
+    subgraph GATES["Deterministic gates"]
         G1["G1 Scope + program policy"] --> G2["G2 Attacker model + preconditions<br/>no victim secrets, no precondition dominance,<br/>credential lineage, object-ID reachability,<br/>feature/plan state"]
         G2 --> G3["G3 Baseline<br/>owner behaves normally"]
         G3 --> G4["G4 Boundary crossed<br/>oracle fired"]
@@ -85,7 +89,7 @@ flowchart TD
         G7 --> G8["G8 Intent check<br/>UI policy, strictest door,<br/>Skeptic sub-test outcomes"]
         G8 --> G9["G9 Program exclusions + VRT"]
         G9 --> G10["G10 Cleanup verified<br/>incl. key/credential rotation"]
-        G10 --> G11["G11 Severity<br/>pure function of evidence set<br/>incl. Skeptic sub-test outcomes;<br/>unexecuted sub-test = limiting"]
+        G10 --> G11["G11 Severity<br/>pure function of evidence set<br/>incl. Skeptic sub-test outcomes;<br/>unexecuted severity input =<br/>most limiting value + caveat"]
     end
 
     G11 --> PCF["Verified finding<br/>caveat-first report: claim, exact principal,<br/>caveat, decision needed + PCF bundle"]
