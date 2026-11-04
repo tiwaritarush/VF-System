@@ -176,10 +176,17 @@ cmd_exit_gate() {
     local line got want
     line="$("$VF" discover "$SUITE/usage.toml" --scope "$DATA/scope.$t.toml" --trusted "$DATA/trusted" \
       --vault "$DATA/lab.vault.toml" --approve lab --ledger "$DATA/ledgers/discover-$t-$ts.jsonl" \
-      --episodes "$DATA/episodes.jsonl" --kb "$DATA/kb.sqlite" --browser --out "$DATA/discover-$t-$ts" 2>/dev/null | head -1)" || rc=1
+      --episodes "$DATA/episodes.jsonl" --kb "$DATA/kb.sqlite" --browser --out "$DATA/discover-$t-$ts" \
+      2>"$DATA/discover-$t-$ts.err" | head -1)" || rc=1
     got="$(sed -n 's/.* \([0-9]*\) findings$/\1/p' <<<"$line")"
     want="want_$t"; want="${!want}"
-    if [[ "$got" == "$want" ]]; then say "discovery: $t twin: $line: PASS"; else say "discovery: $t twin: $line (expected $want findings): FAIL"; rc=1; fi
+    if [[ "$got" == "$want" ]]; then
+      say "discovery: $t twin: $line: PASS"
+    else
+      say "discovery: $t twin: $line (expected $want findings): FAIL"
+      tail -n 20 "$DATA/discover-$t-$ts.err" | sed 's/^/  stderr: /'
+      rc=1
+    fi
   done
   if compgen -G "$DATA/pcf/vulnerable-$ts/*.pcf" >/dev/null; then
     "$VF" report "$DATA/pcf/vulnerable-$ts" --trusted "$DATA/trusted" --title "Twin lab exit gate $ts" \

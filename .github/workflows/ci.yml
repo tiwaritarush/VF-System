@@ -37,6 +37,13 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      # The browser channel uses Chromium's headless shell (the runner's full Chrome can hang on --dump-dom).
+      - name: Chromium headless shell (pinned)
+        run: |
+          npx -y playwright@1.63.0 install --with-deps chromium-headless-shell
+          shell=$(ls -d ~/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell | tail -1)
+          echo "VF_CHROME=$shell" >> "$GITHUB_ENV"
+          "$shell" --version
       - name: One-command lab (Docker)
         run: ./lab/lab.sh up
       - name: Twins answer differently only where planted (H1 smoke)

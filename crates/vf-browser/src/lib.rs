@@ -58,8 +58,16 @@ impl Browser {
     }
 
     /// Load `url` through the proxy at `proxy`, let its scripts run for `budget` of virtual time, and return
-    /// the rendered DOM.
+    /// the rendered DOM. A browser that hangs is killed (with every process it started) and tried once more:
+    /// a render is read-only (vf's proxy refuses writes), so a second attempt changes nothing on the target.
     pub async fn render(&self, proxy: SocketAddr, url: &str, budget: Duration) -> Result<String, BrowserError> {
+        match self.render_once(proxy, url, budget).await {
+            Err(BrowserError::Timeout(_)) => self.render_once(proxy, url, budget).await,
+            other => other,
+        }
+    }
+
+    async fn render_once(&self, proxy: SocketAddr, url: &str, budget: Duration) -> Result<String, BrowserError> {
         let profile = std::env::temp_dir().join(format!("vf-browser-{}-{}", std::process::id(), unique()));
         std::fs::create_dir_all(&profile)?;
         let mut cmd = tokio::process::Command::new(&self.binary);
@@ -93,8 +101,19 @@ impl Browser {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
             .kill_on_drop(true);
-        let limit = budget + Duration::from_secs(30);
-        let out = tokio::time::timeout(limit, cmd.output()).await;
+        // Its own process group, so a timeout kills the renderer and helper processes too, not just the parent.
+        #[cfg(unix)]
+        cmd.process_group(0);
+        let limit = budget + Duration::from_secs(20);
+        let child = cmd.spawn()?;
+        let pid = child.id();
+        let out = tokio::time::timeout(limit, child.wait_with_output()).await;
+        if out.is_err() {
+            #[cfg(unix)]
+            if let Some(pid) = pid {
+                let _ = tokio::process::Command::new("kill").args(["-KILL", &format!("-{pid}")]).status().await;
+            }
+        }
         let _ = std::fs::remove_dir_all(&profile);
         let out = out.map_err(|_| BrowserError::Timeout(limit))??;
         if !out.status.success() {
