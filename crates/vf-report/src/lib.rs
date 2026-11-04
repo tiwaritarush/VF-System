@@ -184,6 +184,12 @@ pub fn finding_markdown(b: &Bundle, pcf_name: &str) -> String {
             let _ = writeln!(s, "| VRT | no vf mapping for `{}` |", b.template.test.vuln_type);
         }
     }
+    if let Some(c) =
+        b.classification.as_ref().and_then(|c| serde_json::from_value::<vf_kb::Classification>(c.clone()).ok())
+    {
+        s.push_str(&c.markdown());
+        let _ = writeln!(s, "| Knowledge base | snapshot `{}`, mapping {} |", short(&c.snapshot), c.mapping);
+    }
     let _ = writeln!(s, "| Finding | `{}` |", m.finding_id);
     let _ = writeln!(
         s,

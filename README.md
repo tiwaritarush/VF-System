@@ -40,6 +40,8 @@ Credentials can live in the **OS keychain** (`vf vault put | import | check | rm
 
 **Sessions are kept, never improvised.** The Session Keeper logs principals in with a recipe declared in the signed scope, filling the password from the vault only as the request leaves: the kernel and the ledger see a placeholder. Each clean session logs in afresh; a session the app revokes is re-established once; a second factor is handed to a person and never answered by vf; and a principal that can't get a session pauses only its own campaign jobs. In the exit gate, B_member logs in with a password every clean session.
 
+**Findings come classified, and nothing else is passed off as one.** A knowledge base built from the publishers' own data (OWASP Top 10, API Top 10, ASVS, WSTG and Cheat Sheets, NIST SP 800-53, CISA KEV, GitHub advisories, CVE records) tags every finding with CWE, OWASP, ASVS, WSTG and NIST, each tag labeled as an official crosswalk or vf's own mapping, and signs that into the PCF with the snapshot hash. Reports add WSTG coverage and a separate, explicitly unverified section of version-based exposure (on the twin: an old lodash and an Apache 2.4.49 that CISA lists as known exploited), never counted as findings.
+
 **On a third-party app too:** [VAmPI](lab/thirdparty/vampi/README.md), a vulnerable API someone else wrote, has a `vulnerable=1/0` switch, so it's a twin pair vf didn't design. Its vulnerable instance gives exactly its three documented bugs as findings (BOLA at AC:L, admin registration at PR:N, another user's password at VC:H/VI:H); its fixed instance gives 0.
 
 **Phase 2's exit checks hold on the twin lab:** a second party reproduces every finding with their own accounts (11/11, 0/11 on the fixed twin); an excluded type is never reported (T4); severity never exceeds evidence (impact must be exercised to count, sub-tests that didn't run only ever lower it); every report opens with claim, principal, caveat and decision.
@@ -65,6 +67,7 @@ crates/
   vf-report   caveat-first Markdown reports from bundles, vf-authored VRT mapping
   vf-infra    Infrastructure Kit: callback listener, webhook receivers, DNS, mail sink
   vf-session  Session Keeper: declared logins, re-login, second factors from a person
+  vf-kb       knowledge base: snapshots, classification, WSTG coverage, version exposure
 lab/
   twinlab     twin app: --variant vulnerable | fixed; vf-tests/ is the exit-gate suite
   lab.sh      one-command lab, prepare (signed scopes + vault), exit-gate

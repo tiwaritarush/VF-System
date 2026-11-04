@@ -11,6 +11,7 @@ publish.workspace = true
 vf-core.workspace = true
 vf-pcf.workspace = true
 vf-verify.workspace = true
+vf-kb.workspace = true
 vf-ledger.workspace = true
 serde.workspace = true
 serde_json.workspace = true

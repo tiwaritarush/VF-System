@@ -66,6 +66,9 @@ pub struct BundleInput<'a> {
     pub ledger: Vec<Entry>,
     /// Hex Ed25519 signing key of the operator.
     pub signing_key: &'a str,
+    /// The knowledge-base snapshot the finding was classified with, and that classification
+    /// (`classification.json`, signed with the rest). Both absent without a KB.
+    pub kb: Option<(String, serde_json::Value)>,
 }
 
 /// The test as a template: principal parameters unbound. Returns it with what a re-runner must supply.
@@ -162,6 +165,9 @@ pub fn build(i: &BundleInput<'_>) -> Result<Vec<u8>, PcfError> {
         ledger.push(b'\n');
     }
     files.insert("ledger.jsonl".into(), ledger);
+    if let Some((_, classification)) = &i.kb {
+        files.insert("classification.json".into(), canonical(classification)?);
+    }
 
     let f = i.finding;
     let r = f.rating();
@@ -190,7 +196,7 @@ pub fn build(i: &BundleInput<'_>) -> Result<Vec<u8>, PcfError> {
             last_seq: i.ledger.last().map(|e| e.seq).unwrap_or(0),
             root: verified.root,
         },
-        kb_snapshot: None,
+        kb_snapshot: i.kb.as_ref().map(|(s, _)| s.clone()),
         runtime: Runtime { vf_version: env!("CARGO_PKG_VERSION").into(), tools: vec![], fallbacks_used: vec![] },
         cleanup: CleanupSummary {
             verified: i.evidence.cleanup.verified,
@@ -230,6 +236,8 @@ pub struct Bundle {
     pub ledger: Vec<Entry>,
     /// The signer was in the trust list (false only with `allow_untrusted`).
     pub signer_trusted: bool,
+    /// How the finding was classified, against `manifest.kb_snapshot` (absent without a KB).
+    pub classification: Option<serde_json::Value>,
 }
 
 /// Verify and load a bundle.
@@ -289,7 +297,16 @@ pub fn open(bytes: &[u8], trusted: &[String], allow_untrusted: bool) -> Result<B
     {
         return bad("the ledger segment doesn't match the manifest's range and root");
     }
-    Ok(Bundle { manifest, template, subtests, evidence, ledger, signer_trusted })
+    let classification = match files.get("classification.json") {
+        Some(b) => {
+            if manifest.kb_snapshot.is_none() {
+                return bad("classification.json without a kb_snapshot");
+            }
+            Some(serde_json::from_slice(b).map_err(|e| PcfError::Invalid(format!("classification: {e}")))?)
+        }
+        None => None,
+    };
+    Ok(Bundle { manifest, template, subtests, evidence, ledger, signer_trusted, classification })
 }
 
 /// Choose the re-runner's principals for each required parameter: explicit `binds` first, otherwise the

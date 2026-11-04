@@ -1,0 +1,23 @@
+[package]
+name = "vf-kb"
+description = "Knowledge base: an offline, content-hashed snapshot of OWASP, NIST, CISA KEV, GitHub advisories and CVE records; classification, WSTG coverage and version-based exposure."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+vf-core.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+thiserror.workspace = true
+regex = "1"
+reqwest.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true

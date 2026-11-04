@@ -134,6 +134,7 @@ async fn every_finding_reproduces_for_someone_else_and_none_on_the_fixed_twin() 
                     scope_sha256: hex::encode(Sha256::digest(scope_text.as_bytes())),
                     ledger,
                     signing_key: &operator_key,
+                    kb: None,
                 })
                 .unwrap();
                 bundles.push((case.scenario.clone(), bytes));

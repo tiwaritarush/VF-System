@@ -56,6 +56,8 @@ One vf test per scenario, four ID-source sub-tests, a lab scope and `suite.toml`
 
 Every write in the suite is auto-approved with `--approve lab`, which `vf` refuses for any non-lab scope. Without it, `vf run` asks on the terminal for each write.
 
+`GET /static/app.js` is an exposure fixture in both twins: the banner of lodash 4.17.15, served with `Server: Apache/2.4.49 (Unix)`. The exit gate's `vf exposure` lists both against advisories in their own unverified section; neither is ever a finding. `lab/kb/` holds the knowledge-base sources the gate builds its snapshot from ([README](kb/README.md)).
+
 B_member logs in with a password (`POST /auth/login`, lab passwords are `pw-<name>`) through the Session Keeper instead of a fixed token; sessions last 15 minutes (`twinlab --session-ttl`), `POST /lab/sessions/expire` ends them all, and B_owner's login asks for a second factor whose code lands in `/lab/mailbox/B_owner`.
 
 The lab scope declares vf's own listener (`[infrastructure]`, `127.0.0.1:9911`, [spec](../docs/specs/infrastructure.md)); `vf` starts it for the run. Twinlab's `POST /api/v1/webhooks/{id}/ping` sends a signed delivery (`X-Twinlab-Signature: sha256=<hex HMAC-SHA256>`, its own HMAC code) to the hook's URL, and the lab only ever delivers to loopback. In Docker mode the twins use host networking so their deliveries reach that listener.

@@ -60,6 +60,8 @@ async fn caveat_first_report_for_every_twin_finding() {
     let _ = std::fs::remove_file(&path);
     let mut ledger = Ledger::create(&path).unwrap();
     let (key, public) = signing::keygen().unwrap();
+    let kb_path = std::env::temp_dir().join(format!("vf-report-kb-{}.sqlite", std::process::id()));
+    let kb = vf_kb::build(&lab().join("../kb"), &kb_path).unwrap();
 
     let suite: Suite = toml::from_str(&std::fs::read_to_string(dir.join("suite.toml")).unwrap()).unwrap();
     let gt = GroundTruth::parse(&std::fs::read_to_string(lab().join("ground_truth.toml")).unwrap()).unwrap();
@@ -86,6 +88,10 @@ async fn caveat_first_report_for_every_twin_finding() {
                 scope_sha256: hex::encode(Sha256::digest(scope_text.as_bytes())),
                 ledger: vf_ledger::read_range(exec.ledger_path(), first, last).unwrap(),
                 signing_key: &key,
+                kb: {
+                    let c = vf_kb::classify(&kb, &test.test.vuln_type, evidence.cleanup.credentials_obtained).unwrap();
+                    Some((c.snapshot.clone(), serde_json::to_value(&c).unwrap()))
+                },
             })
             .unwrap();
             let b = open(&bytes, std::slice::from_ref(&public), false).unwrap();
@@ -111,6 +117,17 @@ async fn caveat_first_report_for_every_twin_finding() {
         assert!(md.contains(&format!("**{s} {}**", s.rating())), "{name}: score in report");
         assert!(
             md.contains(&format!("ledger entries {}..={}", b.manifest.ledger.first_seq, b.manifest.ledger.last_seq))
+        );
+        // Phase 2b exit check: every finding is tagged CWE / OWASP / ASVS / NIST, from the KB snapshot it records.
+        for row in
+            ["| CWE | CWE-", "| OWASP Top 10 2021 | [A", "| ASVS 4.0.3 | V", "| NIST SP 800-53 | ", "| WSTG | [WSTG-"]
+        {
+            assert!(md.contains(row), "{name}: no {row:?} in\n{md}");
+        }
+        assert_eq!(
+            b.manifest.kb_snapshot.as_deref(),
+            Some(kb.snapshot().unwrap().as_str()),
+            "{name}: the PCF records the snapshot"
         );
         // No credential material in the report.
         assert!(!md.contains("lab-A_") && !md.contains("vfk_seed") && !md.contains("vf://"), "{name}: no secrets");

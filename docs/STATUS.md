@@ -44,6 +44,16 @@ The working checklist against [PLAN.md §8](PLAN.md). Every item is either **don
 | Program Policy gate: excluded types never reported | done | trap T4 (cross-tenant user enumeration, excluded by the lab program) passes every other gate and is filed as a note on both twins |
 | Test identity provider (SSO/OIDC/SAML) | open | needs a Keycloak-class container; not runnable in this sandbox |
 
-## Phase 2b onward
+## Phase 2b: knowledge base
 
-Tracked here as each phase starts. Order: 2b (knowledge base), 3 (Access Lattice + Flow Graph: find the lab bugs with no hand-written tests), 3b (tool fabric), 3c (recon, ranking, coverage, supervisor, readiness), 4 (intent mining), 4b (Brain v1), 4c (Method Engine), 5 (policy learning), 6 (workflow learning).
+| Item | State | Verified by |
+|---|---|---|
+| `vf-kb` ([spec](specs/knowledge-base.md), [ADR 0006](adr/0006-knowledge-base.md)): importers for OWASP Top 10 2021, API Top 10 2023, ASVS 4.0.3, WSTG, Cheat Sheets, NIST SP 800-53 Rev. 5 (OSCAL), CISA KEV, GitHub advisories (OSV), CVE JSON 5; content-hashed snapshots; SQLite + FTS5; `vf kb sync/build/info/show/search/classify` | done | `crates/vf-kb/tests/lab_bundle.rs` on the committed `lab/kb` sources: reproducible snapshot, one changed byte changes it, a malformed source fails the build. The complete sources (1,196 NIST controls, 1,767 KEV entries) build in 1.4 s |
+| Every lab finding auto-tagged CWE / OWASP / ASVS / NIST (plus API Top 10, WSTG, Cheat Sheets), signed into its PCF with the snapshot | done | `crates/vf-report/tests/report_from_suite.rs` checks every one of the 11 findings; tags say which are official crosswalks, which vf-authored, and which came through a parent CWE |
+| WSTG coverage report | done | `vf suite --kb --coverage`; the exit gate's report includes it (8 of 115 WSTG tests exercised) |
+| Version exposures listed separately, never counted as findings | done | the twin's `/static/app.js` (lodash 4.17.15 banner, `Server: Apache/2.4.49`): 3 GitHub advisories and 2 KEV-listed CVEs, in their own "unverified" section; the report still counts 11 findings |
+| MITRE CWE/CAPEC XML, FIRST EPSS, OSV.dev feed, NVD CPE | open | their hosts aren't reachable from this environment (ADR 0006) |
+
+## Phase 3 onward
+
+Tracked here as each phase starts. Order: 3 (Access Lattice + Flow Graph: find the lab bugs with no hand-written tests), 3b (tool fabric), 3c (recon, ranking, coverage, supervisor, readiness), 4 (intent mining), 4b (Brain v1), 4c (Method Engine), 5 (policy learning), 6 (workflow learning).

@@ -76,6 +76,7 @@ pub fn router_with(variant: Variant, options: Options) -> Router {
         .route("/auth/magic-link", post(request_magic_link))
         .route("/auth/magic/{token}", post(redeem_magic_link))
         .route("/docs/roles", get(docs_roles))
+        .route("/static/app.js", get(static_app_js))
         .route("/lab/health", get(health))
         .route("/lab/reset", post(reset))
         .route("/lab/mailbox/{user}", get(mailbox))
@@ -628,6 +629,16 @@ async fn redeem_magic_link(State(app): State<App>, Path(token): Path<String>) ->
 }
 
 // ---------- docs and lab control ----------
+
+/// Exposure fixture (both twins): an old lodash build's banner, served with an old Apache's Server header.
+/// vf's exposure sensor should list both against advisories and never count them as findings.
+async fn static_app_js() -> Response {
+    (
+        [(header::CONTENT_TYPE, "application/javascript"), (header::SERVER, "Apache/2.4.49 (Unix)")],
+        include_str!("../static/app.js"),
+    )
+        .into_response()
+}
 
 async fn docs_roles() -> Response {
     (

@@ -40,6 +40,7 @@ test.vft.json        the test, as a template: principals unbound, roles kept
 subtests/<n>.vft.json the library sub-tests the run used, in order
 evidence.json        the EvidenceSet, redacted
 ledger.jsonl         the ledger entries this finding cites, contiguous, with the chain intact
+classification.json  optional: how the finding was classified (CWE, OWASP, ASVS, WSTG, NIST), against kb_snapshot
 artifacts/<sha256>   redacted response excerpts, named by their hash
 signature            hex Ed25519 signature over the exact bytes of manifest.json
 ```
@@ -72,7 +73,7 @@ signature            hex Ed25519 signature over the exact bytes of manifest.json
 | `assumptions` | Declared assumptions, e.g. "feature `scoped_keys` enabled on the owner's account" |
 | `files` | `{ path: sha256 }` for every other file in the bundle |
 | `ledger` | `{ first_seq, last_seq, root }` |
-| `kb_snapshot` | Hash of the knowledge-base snapshot used, or `null` before Phase 2b |
+| `kb_snapshot` | Hash of the knowledge-base snapshot the finding was classified with ([KB spec](knowledge-base.md)), or `null` without one. Required if `classification.json` is present |
 | `runtime` | `{ vf_version, tools: [{ name, version, sha256 }], fallbacks_used: [..] }` |
 | `cleanup` | `{ verified, credentials_rotated }` |
 | `signer` | Hex Ed25519 public key |

@@ -9,7 +9,7 @@ These are the contracts Phase 1 builds on. Each one is short enough to read in o
 | [Test DSL](test-dsl.md) | The declarative format for tests, sub-tests and Technique Library templates: steps, roles, oracles, canaries, captures, parameters | Hand-written Phase 1 tests, Skeptic sub-tests and model-drafted tests all use it. Models emit it, so it has to be data with a schema, not code | `vf-core::dsl` |
 | [Proof-Carrying Finding (PCF)](pcf.md) | The signed bundle layout, the manifest, the hash-chained ledger and what `vf replay` checks | Phase 1 writes the ledger from day one, and Phase 2's replay must be able to read it | `vf-core::pcf`, `vf-ledger` |
 
-Added in Phase 1: [episode log](episode-log.md) (`vf.episode/1`), what the Brain learns from. Added in Phase 2: [caveat-first report](report.md) (`vf report`, with the vf-authored VRT mapping) the [Campaign Infrastructure Kit](infrastructure.md) (vf's own listener: callbacks, webhook receivers, DNS, mail) and the [Session Keeper](session-keeper.md) (declared logins, re-login, second factors from a person).
+Added in Phase 1: [episode log](episode-log.md) (`vf.episode/1`), what the Brain learns from. Added in Phase 2: [caveat-first report](report.md) (`vf report`, with the vf-authored VRT mapping) the [Campaign Infrastructure Kit](infrastructure.md) (vf's own listener: callbacks, webhook receivers, DNS, mail) and the [Session Keeper](session-keeper.md) (declared logins, re-login, second factors from a person). Added in Phase 2b: the [knowledge base](knowledge-base.md) (snapshots, classification, WSTG coverage, version-based exposure).
 
 Decisions taken while writing these are recorded in [`docs/adr/`](../adr/).
 

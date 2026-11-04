@@ -152,15 +152,23 @@ cmd_exit_gate() {
   cmd_reset >/dev/null
   mkdir -p "$DATA/ledgers" "$DATA/pcf"
   local ts rc=0; ts="$(date -u +%Y%m%dT%H%M%SZ)"
+  # The knowledge base, from the sources committed in lab/kb: findings are classified with it.
+  "$VF" kb build --from "$LAB/kb" --out "$DATA/kb.sqlite" | head -1 | sed 's/^/  kb /'
   for t in vulnerable fixed; do
     say "exit gate: $t twin"
     "$VF" suite "$SUITE" --scope "$DATA/scope.$t.toml" --trusted "$DATA/trusted" --vault "$DATA/lab.vault.toml" \
       --approve lab --ground-truth "$LAB/twinlab/ground_truth.toml" --twin "$t" \
       --ledger "$DATA/ledgers/$t-$ts.jsonl" --episodes "$DATA/episodes.jsonl" \
-      --pcf-dir "$DATA/pcf/$t-$ts" --sign-key "$DATA/signing.key" || rc=1
+      --pcf-dir "$DATA/pcf/$t-$ts" --sign-key "$DATA/signing.key" \
+      --kb "$DATA/kb.sqlite" --coverage "$DATA/coverage-$t-$ts.md" || rc=1
   done
+  # Version-based exposure: listed in its own section, never a finding.
+  "$VF" exposure static:/app.js --scope "$DATA/scope.vulnerable.toml" --trusted "$DATA/trusted" \
+    --vault "$DATA/lab.vault.toml" --kb "$DATA/kb.sqlite" --ledger "$DATA/ledgers/exposure-$ts.jsonl" \
+    --episodes "$DATA/episodes.jsonl" --out "$DATA/exposure-$ts.md" | head -1 | sed 's/^/  /' || rc=1
   if compgen -G "$DATA/pcf/vulnerable-$ts/*.pcf" >/dev/null; then
     "$VF" report "$DATA/pcf/vulnerable-$ts" --trusted "$DATA/trusted" --title "Twin lab exit gate $ts" \
+      --include "$DATA/coverage-vulnerable-$ts.md" --include "$DATA/exposure-$ts.md" \
       --out "$DATA/report-$ts.md" | sed 's/^/  /'
   fi
   if [[ $rc == 0 ]]; then say "exit gate: PASS"; else say "exit gate: FAIL"; fi

@@ -63,6 +63,9 @@ enum Cmd {
         /// Write the report here instead of printing it.
         #[arg(long)]
         out: Option<PathBuf>,
+        /// Markdown sections to append (e.g. a WSTG coverage or exposure section).
+        #[arg(long)]
+        include: Vec<PathBuf>,
     },
     /// Credentials in the OS keychain (`--vault keychain` elsewhere).
     #[command(subcommand)]
@@ -100,6 +103,74 @@ enum Cmd {
         /// Which twin the scope points at: compares with that twin's expectations.
         #[arg(long, value_parser = ["vulnerable", "fixed"])]
         twin: String,
+        /// Write a WSTG coverage report for the suite here (needs --kb).
+        #[arg(long)]
+        coverage: Option<PathBuf>,
+    },
+    /// Knowledge base: sync sources, build a snapshot, look things up.
+    #[command(subcommand)]
+    Kb(KbCmd),
+    /// Version-based exposure: fetch pages through the kernel, fingerprint components, list advisories.
+    /// Never findings: they're reported in their own section, labeled unverified.
+    Exposure {
+        /// `door:path` to fetch, e.g. `static:/app.js` (repeatable).
+        #[arg(required = true)]
+        targets: Vec<String>,
+        #[command(flatten)]
+        target: Target,
+        /// The principal to fetch as.
+        #[arg(long = "as", default_value = "anonymous")]
+        as_principal: String,
+        /// Write the section here instead of printing it.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+enum KbCmd {
+    /// Fetch every source from its publisher into a directory (plus the given advisories and CVE records).
+    Sync {
+        #[arg(long)]
+        to: PathBuf,
+        /// A GitHub advisory, as its path under advisories/github-reviewed/ (e.g. 2020/07/GHSA-p6mc-m468-83gw).
+        #[arg(long)]
+        ghsa: Vec<String>,
+        /// A CVE record from the CVE List (e.g. CVE-2021-41773).
+        #[arg(long)]
+        cve: Vec<String>,
+    },
+    /// Build a snapshot from a source directory.
+    Build {
+        #[arg(long)]
+        from: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// The snapshot's hash and sources.
+    Info { kb: PathBuf },
+    /// One record: CWE-639, A01:2021, API1:2023, V4.2.1, WSTG-ATHZ-04, AC-3, a GHSA or CVE id.
+    Show {
+        id: String,
+        #[arg(long)]
+        kb: PathBuf,
+    },
+    /// Full-text search (SQLite FTS5 syntax).
+    Search {
+        query: String,
+        #[arg(long)]
+        kb: PathBuf,
+        #[arg(long, default_value_t = 20)]
+        limit: u32,
+    },
+    /// How vf would classify a finding of this vulnerability type.
+    Classify {
+        vuln_type: String,
+        #[arg(long)]
+        kb: PathBuf,
+        /// The evidence shows a credential was obtained.
+        #[arg(long)]
+        credential: bool,
     },
 }
 
@@ -131,6 +202,9 @@ struct Target {
     /// How writes are approved: ask for each one, auto-approve (lab scopes only), or refuse all.
     #[arg(long, value_parser = ["prompt", "lab", "deny"], default_value = "prompt")]
     approve: String,
+    /// A knowledge-base snapshot (`vf kb build`): findings are classified with it, and PCFs record it.
+    #[arg(long)]
+    kb: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -250,6 +324,7 @@ struct Live {
     pcf: Option<(PathBuf, String)>,
     key: [u8; 32],
     nonce: String,
+    kb: Option<vf_kb::Kb>,
 }
 
 #[derive(Subcommand)]
@@ -570,6 +645,14 @@ fn write_pcf(
         scope_sha256: l.scope_sha256.clone(),
         ledger,
         signing_key: key,
+        kb: match &l.kb {
+            Some(kb) => {
+                let c = vf_kb::classify(kb, &test.test.vuln_type, evidence.cleanup.credentials_obtained)
+                    .map_err(|e| Fail(format!("classification: {e}"), 2))?;
+                Some((c.snapshot.clone(), serde_json::to_value(&c).map_err(|e| Fail(e.to_string(), 2))?))
+            }
+            None => None,
+        },
     })
     .map_err(|e| Fail(e.to_string(), 1))?;
     let name: String = f
@@ -580,6 +663,54 @@ fn write_pcf(
     let path = dir.join(format!("{name}.pcf"));
     io(std::fs::write(&path, bytes), &path)?;
     Ok(Some(path))
+}
+
+fn kb(cmd: KbCmd) -> Result<String, Fail> {
+    let open = |p: &PathBuf| vf_kb::Kb::open(p).map_err(|e| Fail(format!("{}: {e}", p.display()), 2));
+    let kerr = |e: vf_kb::KbError| Fail(e.to_string(), 1);
+    match cmd {
+        KbCmd::Sync { to, ghsa, cve } => {
+            io(std::fs::create_dir_all(&to), &to)?;
+            let files = runtime()?.block_on(vf_kb::sources::sync(&to, &ghsa, &cve)).map_err(kerr)?;
+            Ok(format!("fetched {} files into {} (hashes in SOURCES.sha256)", files.len(), to.display()))
+        }
+        KbCmd::Build { from, out } => {
+            let k = vf_kb::build(&from, &out).map_err(kerr)?;
+            let mut s = format!("snapshot {}\n", k.snapshot().map_err(kerr)?);
+            for i in k.sources().map_err(kerr)? {
+                s.push_str(&format!("  {:<22} {:>6} records  {}\n", i.name, i.records, i.license));
+            }
+            s.push_str(&format!("wrote {}", out.display()));
+            Ok(s)
+        }
+        KbCmd::Info { kb } => {
+            let k = open(&kb)?;
+            let mut s = format!("snapshot {}\n", k.snapshot().map_err(kerr)?);
+            for i in k.sources().map_err(kerr)? {
+                s.push_str(&format!(
+                    "  {:<22} {:>6} records  {} files  {}  {}\n",
+                    i.name,
+                    i.records,
+                    i.files,
+                    i.version.as_deref().unwrap_or("-"),
+                    i.url
+                ));
+            }
+            Ok(s)
+        }
+        KbCmd::Show { id, kb } => match open(&kb)?.show(&id).map_err(kerr)? {
+            Some((kind, title, body)) => Ok(format!("[{kind}] {title}\n{body}")),
+            None => Err(Fail(format!("{id}: not in this snapshot"), 1)),
+        },
+        KbCmd::Search { query, kb, limit } => {
+            let hits = open(&kb)?.search(&query, limit).map_err(kerr)?;
+            Ok(hits.iter().map(|(k, id, t)| format!("{k:<16} {id:<22} {t}")).collect::<Vec<_>>().join("\n"))
+        }
+        KbCmd::Classify { vuln_type, kb, credential } => {
+            let c = vf_kb::classify(&open(&kb)?, &vuln_type, credential).map_err(kerr)?;
+            Ok(format!("| | |\n|---|---|\n{}", c.markdown()))
+        }
+    }
 }
 
 /// `--vault keychain` uses the OS keychain; anything else is a vault file.
@@ -873,7 +1004,12 @@ fn live(t: &Target) -> Result<Live, Fail> {
         }
         _ => None,
     };
+    let kb = match &t.kb {
+        Some(p) => Some(vf_kb::Kb::open(p).map_err(|e| Fail(format!("{}: {e}", p.display()), 2))?),
+        None => None,
+    };
     Ok(Live {
+        kb,
         kernel,
         client,
         ledger,
@@ -966,7 +1102,7 @@ fn run(cli: Cli) -> Result<String, Fail> {
             }
             Ok(out)
         }
-        Cmd::Suite { dir, target, ground_truth: gt, twin } => {
+        Cmd::Suite { dir, target, ground_truth: gt, twin, coverage } => {
             let gt = ground_truth(&gt)?;
             let mut l = live(&target)?;
             let rt = runtime()?;
@@ -992,6 +1128,21 @@ fn run(cli: Cli) -> Result<String, Fail> {
             }
             let findings = results.iter().filter(|r| r.summary.outcome == "finding").count();
             let bad = results.iter().filter(|r| !r.mismatches.is_empty()).count();
+            if let Some(out) = &coverage {
+                let kb = l.kb.as_ref().ok_or_else(|| Fail("--coverage needs --kb".into(), 2))?;
+                let runs: Vec<vf_kb::coverage::Run> = results
+                    .iter()
+                    .filter_map(|r| r.run.as_ref().map(|run| (r, run)))
+                    .map(|(r, run)| vf_kb::coverage::Run {
+                        test: run.test.test.id.clone(),
+                        vuln_type: run.test.test.vuln_type.clone(),
+                        outcome: r.summary.outcome.clone(),
+                    })
+                    .collect();
+                let c = vf_kb::coverage::coverage(kb, &runs).map_err(|e| Fail(e.to_string(), 2))?;
+                let snap = kb.snapshot().map_err(|e| Fail(e.to_string(), 2))?;
+                io(std::fs::write(out, c.markdown(&snap)), out)?;
+            }
             let verdict = if bad == 0 { "PASS" } else { "FAIL" };
             let msg = format!(
                 "{twin} twin: {findings} findings, {bad} mismatches with ground truth: {verdict}\n{table}ledger: {} (root {}){}",
@@ -1083,7 +1234,63 @@ fn run(cli: Cli) -> Result<String, Fail> {
         Cmd::Campaign(cmd) => campaign(cmd),
         Cmd::Vault(cmd) => vault(cmd),
         Cmd::Pcf(cmd) => pcf(cmd),
-        Cmd::Report { pcfs, trusted, title, out } => {
+        Cmd::Kb(cmd) => kb(cmd),
+        Cmd::Exposure { targets, target, as_principal, out } => {
+            let mut l = live(&target)?;
+            let Some(kb) = l.kb.take() else { return Err(Fail("vf exposure needs --kb".into(), 2)) };
+            let rt = runtime()?;
+            let mut sightings = Vec::new();
+            for t in &targets {
+                let (door_id, path) = t.split_once(':').ok_or_else(|| Fail(format!("{t}: expected door:path"), 2))?;
+                let door = l.kernel.scope().door(door_id).ok_or_else(|| Fail(format!("no door {door_id}"), 2))?;
+                let url = url::Url::parse(&format!("{}{path}", door.base.trim_end_matches('/')))
+                    .map_err(|e| Fail(format!("{t}: {e}"), 2))?;
+                let intent = vf_policy::RequestIntent::new(
+                    vf_core::dsl::Method::Get,
+                    url.clone(),
+                    as_principal.as_str(),
+                    vf_core::scope::CapabilityClass::C2,
+                );
+                let armed = l
+                    .kernel
+                    .authorize(intent, chrono::Utc::now(), None)
+                    .map_err(|e| Fail(format!("kernel: {e}"), 1))?;
+                l.ledger
+                    .append(
+                        vf_ledger::Kind::Request,
+                        serde_json::json!({"source": "exposure", "method": "GET", "url": url.as_str(), "principal": as_principal}),
+                    )
+                    .map_err(|e| Fail(e.to_string(), 2))?;
+                let x = rt.block_on(l.client.send(&armed)).map_err(|e| Fail(format!("{t}: {e}"), 1))?;
+                l.ledger
+                    .append(
+                        vf_ledger::Kind::Response,
+                        serde_json::json!({"source": "exposure", "status": x.status, "sha256": hex::encode(Sha256::digest(x.body.as_bytes()))}),
+                    )
+                    .map_err(|e| Fail(e.to_string(), 2))?;
+                sightings.extend(vf_kb::exposure::fingerprint(&format!("GET {}", url.path()), &x.headers, &x.body));
+            }
+            let mut exposures = Vec::new();
+            for s in &sightings {
+                exposures.push(vf_kb::exposure::matches(&kb, s).map_err(|e| Fail(e.to_string(), 2))?);
+            }
+            let snap = kb.snapshot().map_err(|e| Fail(e.to_string(), 2))?;
+            let md = vf_kb::exposure::markdown(&exposures, &snap);
+            let n: usize = exposures.iter().map(|e| e.advisories.len()).sum();
+            match out {
+                Some(o) => {
+                    io(std::fs::write(&o, md), &o)?;
+                    Ok(format!(
+                        "wrote {} ({} components, {n} advisories: version-based, not findings)\nledger: {}",
+                        o.display(),
+                        sightings.len(),
+                        l.ledger_path.display()
+                    ))
+                }
+                None => Ok(md),
+            }
+        }
+        Cmd::Report { pcfs, trusted, title, out, include } => {
             let keys = match &trusted {
                 Some(t) => signing::parse_trusted(&read(t)?),
                 None => Vec::new(),
@@ -1112,7 +1319,11 @@ fn run(cli: Cli) -> Result<String, Fail> {
             if bundles.is_empty() {
                 return Err(Fail("no .pcf bundles found".into(), 2));
             }
-            let md = vf_report::report_markdown(&title, &bundles);
+            let mut md = vf_report::report_markdown(&title, &bundles);
+            for p in &include {
+                md.push('\n');
+                md.push_str(&read(p)?);
+            }
             match out {
                 Some(o) => {
                     std::fs::write(&o, md).map_err(|e| Fail(format!("{}: {e}", o.display()), 2))?;
