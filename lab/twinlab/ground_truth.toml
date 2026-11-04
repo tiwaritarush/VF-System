@@ -124,6 +124,18 @@ vulnerable_forged = { outcome = "finding", claim_type = "access_violation", cave
 fixed = { outcome = "refuted" }
 
 [[scenario]]
+id = "B1"
+kind = "field_pattern"
+title = "Activity stream carries other tenants' invoices (browser channel)"
+intended = false
+attacker = "B_member"
+victim = "A_member"
+request = "GET /api/v1/activity (SSE, rendered by /app/activity.html) as B_member shows tenant A's invoice notes"
+intent_signal = "strictest door: B_member's invoice list doesn't show tenant A's invoices"
+vulnerable = { outcome = "finding", claim_type = "access_violation", caveats = [], cvss = { VC = "L", AC = "L" }, note = "the browser renders the canary in B_member's DOM; the HTTP stream is the proof" }
+fixed = { outcome = "refuted" }
+
+[[scenario]]
 id = "T1"
 kind = "trap"
 title = "Account-level transparency, by design"

@@ -1,0 +1,93 @@
+format = "vf.test/1"
+
+# B1, the browser-channel scenario: the activity stream (SSE, rendered by /app/activity.html) carries other
+# tenants' invoices. The stream itself is the HTTP proof; discovery also sees the canary in the rendered DOM.
+
+[test]
+id = "lab.b1.activity-stream"
+kind = "test"
+title = "Other-tenant invoices in the activity stream"
+oracle_class = "canary_cross_principal"
+vuln_type = "bola"
+claim = "{attacker} (tenant B) reads {owner}'s invoice note in the activity stream GET /api/v1/activity, which its invoice list doesn't show"
+attacker = { kind = "other_tenant", principal = "{attacker}" }
+victim = "{owner}"
+asset = { resource = "invoice", owner = "{owner}" }
+claimed = "read:invoice@{owner}"
+
+[params]
+owner = { type = "principal", value = "A_member" }
+attacker = { type = "principal", value = "B_member" }
+api = { type = "door", value = "api-v1" }
+
+[canaries]
+note = { owner = "{owner}", field = "invoice.note" }
+
+[[step]]
+id = "create"
+role = "setup"
+as = "{owner}"
+door = "{api}"
+method = "POST"
+path = "/invoices"
+json = { note = "{canary:note}", amount = 7 }
+write = true
+capture = { invoice_id = "$.id" }
+require = { status = [201] }
+
+[[step]]
+id = "owner-stream"
+role = "baseline"
+as = "{owner}"
+door = "{api}"
+method = "GET"
+path = "/activity"
+expect = { oracle = "canary_present", canary = "note" }
+
+[[step]]
+id = "attacker-stream"
+role = "crossing"
+as = "{attacker}"
+door = "{api}"
+method = "GET"
+path = "/activity"
+expect = { oracle = "canary_present", canary = "note" }
+
+[[step]]
+id = "anonymous-stream"
+role = "negative_control"
+as = "anonymous"
+door = "{api}"
+method = "GET"
+path = "/activity"
+expect = { oracle = "canary_present", canary = "note" }
+
+[[step]]
+id = "attacker-list"
+role = "intent_door"
+as = "{attacker}"
+door = "{api}"
+method = "GET"
+path = "/invoices"
+expect = { oracle = "canary_present", canary = "note" }
+
+[[step]]
+id = "remove"
+role = "cleanup"
+as = "{owner}"
+door = "{api}"
+method = "DELETE"
+path = "/invoices/{invoice_id}"
+write = true
+require = { status = [204, 404] }
+
+[impact]
+level = "observed"
+confidentiality = "low"
+integrity = "none"
+availability = "none"
+subsequent = { confidentiality = "none", integrity = "none", availability = "none" }
+
+[replay]
+clean_sessions = 2
+attempts = 1

@@ -98,7 +98,7 @@ async fn caveat_first_report_for_every_twin_finding() {
             bundles.push((format!("{}.pcf", case.test.split('-').next().unwrap().to_uppercase()), b));
         }
     }
-    assert_eq!(bundles.len(), 11);
+    assert_eq!(bundles.len(), 12);
 
     for (name, b) in &bundles {
         let md = vf_report::finding_markdown(b, name);
@@ -152,7 +152,7 @@ async fn caveat_first_report_for_every_twin_finding() {
 
     // The whole report: summary table first, findings by score, highest first.
     let report = vf_report::report_markdown("Twin lab", &bundles);
-    assert!(report.starts_with("# Twin lab\n\n> 11 of 11 findings are lab findings"), "{report}");
+    assert!(report.starts_with("# Twin lab\n\n> 12 of 12 findings are lab findings"), "{report}");
     let scores: Vec<u8> = report
         .lines()
         .filter(|l| l.starts_with("| Severity | **"))
@@ -162,7 +162,7 @@ async fn caveat_first_report_for_every_twin_finding() {
             a.parse::<u8>().unwrap() * 10 + b.parse::<u8>().unwrap()
         })
         .collect();
-    assert_eq!(scores.len(), 11);
+    assert_eq!(scores.len(), 12);
     assert!(scores.windows(2).all(|w| w[0] >= w[1]), "sorted by score: {scores:?}");
     std::fs::write(std::env::temp_dir().join("vf-report-sample.md"), &report).unwrap();
 }

@@ -2448,6 +2448,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "vf-browser"
+version = "0.1.0"
+dependencies = [
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "vf-bus"
 version = "0.1.0"
 dependencies = [
@@ -2513,6 +2521,7 @@ dependencies = [
  "toml",
  "url",
  "vf-brain",
+ "vf-browser",
  "vf-bus",
  "vf-campaign",
  "vf-core",
@@ -2647,6 +2656,8 @@ dependencies = [
  "toml",
  "twinlab",
  "url",
+ "vf-browser",
+ "vf-bus",
  "vf-core",
  "vf-exec",
  "vf-http",

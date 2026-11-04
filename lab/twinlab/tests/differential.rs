@@ -66,6 +66,8 @@ fn corpus() -> Vec<Step> {
         step("POST", "/auth/magic/ml_missing", None, None),
         step("GET", "/docs/roles", None, None),
         step("GET", "/static/app.js", None, None),
+        step("GET", "/app/activity.html", None, None),
+        step("GET", "/api/v1/activity", None, None),
         step("GET", "/api/v1/projects/prj_b_public", Some("A_member"), None),
         step("GET", "/api/v1/invoices", Some("not-a-user"), None),
         step("POST", "/api/v1/projects", Some("A_admin"), Some(json!({"name": "new", "members": ["A_member"]}))),

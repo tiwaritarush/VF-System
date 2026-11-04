@@ -62,6 +62,11 @@ subtests = []
 expect_vulnerable = "vulnerable_forged"
 
 [[case]]
+scenario = "B1"
+test = "b1-activity-stream.vft.toml"
+subtests = []
+
+[[case]]
 scenario = "T1"
 test = "t1-account-settings.vft.toml"
 subtests = []

@@ -1251,7 +1251,21 @@ fn oracle_token(e: &Expect, b: &Bindings) -> Option<String> {
 /// document if there's no token to look for).
 fn owner_object(view: Option<&(String, Option<String>)>) -> Result<serde_json::Map<String, Value>, String> {
     let (body, token) = view.ok_or_else(|| "no owner's view of the object (the baseline didn't run)".to_string())?;
-    let doc: Value = serde_json::from_str(body).map_err(|_| "the owner's view of the object isn't JSON".to_string())?;
+    // JSON, or a stream of JSON records: Server-Sent Events `data:` lines, or one record per line.
+    let doc: Value = match serde_json::from_str(body) {
+        Ok(v) => v,
+        Err(_) => {
+            let records: Vec<Value> = body
+                .lines()
+                .map(|l| l.strip_prefix("data:").unwrap_or(l).trim())
+                .filter_map(|l| serde_json::from_str::<Value>(l).ok().filter(Value::is_object))
+                .collect();
+            if records.is_empty() {
+                return Err("the owner's view of the object isn't JSON".to_string());
+            }
+            Value::Array(records)
+        }
+    };
     fn holds(v: &Value, t: &str) -> bool {
         match v {
             Value::String(s) => s.to_ascii_lowercase().contains(t),

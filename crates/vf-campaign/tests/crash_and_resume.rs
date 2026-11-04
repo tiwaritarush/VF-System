@@ -106,7 +106,7 @@ async fn finished_jobs_survive_a_crash_and_interrupted_ones_wait_for_resume() {
     let jobs = q.jobs().unwrap();
     assert!(jobs.iter().all(|j| j.state == JobState::Done), "{jobs:?}");
     let findings = jobs.iter().filter(|j| j.outcome.as_ref().unwrap()["outcome"] == "finding").count();
-    assert_eq!(findings, 11, "the same result as a clean run of the suite");
+    assert_eq!(findings, 12, "the same result as a clean run of the suite");
     assert_eq!(jobs.iter().find(|j| j.id == in_flight).unwrap().attempts, 2);
 
     // A third open finds nothing to do: finished work is never repeated.

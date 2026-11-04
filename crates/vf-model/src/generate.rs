@@ -237,8 +237,15 @@ pub fn generate(c: &Candidate, m: &Model, u: &UsageFile, scope: &ScopeFile) -> O
         Kind::Read { ref field } => format!("read-{}", slug(field)),
         Kind::Delete => "delete".into(),
     };
-    let id =
-        format!("disc.{}.{kind}.{}.{}", slug(&o.resource), slug(&c.door.door), slug(&format!("{:?}", c.attacker_kind)));
+    // The door and the static part of its path: /invoices/{inv_a} on api-v1 is `api-v1.invoices`.
+    let at: Vec<String> = c.door.path.split('/').filter(|p| !p.is_empty() && !p.contains('{')).map(slug).collect();
+    let id = format!(
+        "disc.{}.{kind}.{}.{}.{}",
+        slug(&o.resource),
+        slug(&c.door.door),
+        at.join("-"),
+        slug(&format!("{:?}", c.attacker_kind))
+    );
     let test = TestFile {
         format: vf_core::dsl::FORMAT.into(),
         test: TestHeader {

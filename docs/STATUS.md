@@ -62,7 +62,8 @@ The working checklist against [PLAN.md §8](PLAN.md). Every item is either **don
 | Finds the Phase-1 bugs with no hand-written tests | done for the four that are door contradictions | vulnerable twin: H1, H2, F1, F2 found by generated tests with app-derived intent only (no lab ground truth), each with the hand-written test's CVSS vector, F2 with AC:H; H3 and F3–F6 aren't door contradictions (policy learning, UI intent and property-level experiments, later phases) |
 | 0 on fixed twins | done | fixed twin: 0 contradictions, 0 generated tests, 0 findings |
 | `canary_absent` oracle, `via` on intent doors | done | DSL static checks; used by generated delete tests |
-| Browser channel (DOM, WebSocket/SSE) canaries | next | |
+| Browser channel: headless Chromium through vf's proxy in automated, read-only, credential-free mode; DOM and SSE canaries (`vf-browser`, `vf discover --browser`) | done | `crates/vf-model/tests/discover_twins.rs`: on the vulnerable twin, tenant A's invoice canary in B_member's rendered DOM and event stream, and B1 found from the stream the page opened (5 findings); on the fixed twin, no cross-tenant sightings and 0 findings. The exit gate runs it through the CLI; the browser's own ledger verifies and holds no credential |
+| WebSocket frames | open | the proxy relays buffered HTTP; WebSocket upgrades (and long-lived streams) need a streaming relay |
 
 ## Phase 3b onward
 

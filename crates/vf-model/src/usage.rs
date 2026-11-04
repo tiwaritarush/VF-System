@@ -40,6 +40,16 @@ pub struct UsageFile {
     #[serde(default)]
     pub existing: Vec<Existing>,
     pub action: Vec<Action>,
+    /// Pages to render in a real browser, as every principal (with `vf discover --browser`).
+    #[serde(default)]
+    pub page: Vec<Page>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Page {
+    pub door: String,
+    pub path: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -110,6 +120,11 @@ impl UsageFile {
         for e in &self.existing {
             if scope.principal(&e.owner).is_none() || !names.insert(e.name.clone()) {
                 return Err(format!("existing {}: unknown owner or duplicate name", e.name));
+            }
+        }
+        for (n, p) in self.page.iter().enumerate() {
+            if scope.door(&p.door).is_none() || !p.path.starts_with('/') {
+                return Err(format!("page[{n}]: unknown door or path not starting with '/'"));
             }
         }
         for (n, a) in self.action.iter().enumerate() {

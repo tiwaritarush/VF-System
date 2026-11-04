@@ -165,6 +165,12 @@ kind = "other"
 base = "http://127.0.0.1:8081/pay"
 
 [[door]]
+id = "web"
+resource = "page"
+kind = "other"
+base = "http://127.0.0.1:8081/app"
+
+[[door]]
 id = "static"
 resource = "asset"
 kind = "other"

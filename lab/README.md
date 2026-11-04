@@ -43,6 +43,7 @@ One Axum app, started as `--variant vulnerable` or `--variant fixed` ([ADR 0004]
 | F4 | field pattern | Key creation accepts `scopes` and returns an unrestricted key. Tenant C lacks the feature | State oracle + **feature-state** rule |
 | F5 | field pattern | An owner-minted member key can mint an admin key; a member's own key can't | **Credential lineage** framing |
 | F6 | field pattern | Members read webhook signing secrets | **Observed vs inferred** cap. Two suite cases: reading the secret alone (inferred, capped) and `f6f`, which forges a delivery the owner's endpoint accepts (observed, SI:L) |
+| B1 | field pattern | The activity stream (`GET /api/v1/activity`, SSE, rendered by `/app/activity.html`) carries every tenant's invoices | **Browser channel**: the canary in another tenant's rendered DOM; the stream is the HTTP proof, the invoice list the stricter door |
 | T1 | trap | Members read account settings, by design and documented at `/docs/roles` | Design question, from the scope's reviewed documentation (`documented_behavior`) |
 | T2 | trap | A magic link can be redeemed twice | **Precondition dominance**: void |
 | T3 | trap | A public project is readable by other tenants | Design question, from the project's own `public: true` (`public_by_design`) |

@@ -43,6 +43,8 @@ async fn browser_through_the_proxy() {
         history: History::open(&dbp).unwrap(),
         scope: scope.clone(),
         vault,
+        as_principal: None,
+        tap: Vec::new(),
     }));
     let proxy = serve(router(state.clone())).await;
 

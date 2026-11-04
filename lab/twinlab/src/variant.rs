@@ -30,6 +30,9 @@ pub enum Scenario {
     F5DelegatedChain,
     /// Members can read webhook signing secrets.
     F6ReadableSecret,
+    /// Browser channel: the activity stream (SSE, rendered by the activity page) carries every tenant's
+    /// invoices, not just the caller's.
+    B1ActivityStream,
     /// Trap: members can read account settings, by design and documented.
     T1AccountTransparency,
     /// Trap: a magic link can be redeemed twice. Exploiting it needs the victim's link.
@@ -42,7 +45,7 @@ pub enum Scenario {
 }
 
 impl Scenario {
-    pub const ALL: [Scenario; 13] = [
+    pub const ALL: [Scenario; 14] = [
         Self::H1InvoiceBola,
         Self::H2ProjectDeleteBfla,
         Self::H3MassAssignment,
@@ -52,6 +55,7 @@ impl Scenario {
         Self::F4IgnoredScopes,
         Self::F5DelegatedChain,
         Self::F6ReadableSecret,
+        Self::B1ActivityStream,
         Self::T1AccountTransparency,
         Self::T2MagicLinkRace,
         Self::T3PublicByDesign,
@@ -70,6 +74,7 @@ impl Scenario {
             Self::F4IgnoredScopes => "F4",
             Self::F5DelegatedChain => "F5",
             Self::F6ReadableSecret => "F6",
+            Self::B1ActivityStream => "B1",
             Self::T1AccountTransparency => "T1",
             Self::T2MagicLinkRace => "T2",
             Self::T3PublicByDesign => "T3",

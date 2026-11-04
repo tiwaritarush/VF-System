@@ -28,7 +28,14 @@ struct Found {
     caveats: Vec<String>,
 }
 
-async fn discover(variant: twinlab::Variant) -> (Model, Vec<Found>, usize) {
+struct Out {
+    model: Model,
+    found: Vec<Found>,
+    candidates: usize,
+    browser: Vec<vf_model::analyze::BrowserSighting>,
+}
+
+async fn discover(variant: twinlab::Variant, with_browser: bool) -> Out {
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = l.local_addr().unwrap().port();
     tokio::spawn(async move { axum::serve(l, twinlab::router(variant)).await.unwrap() });
@@ -59,9 +66,42 @@ async fn discover(variant: twinlab::Variant) -> (Model, Vec<Found>, usize) {
     let mut ledger = Ledger::create(&path).unwrap();
     let usage = UsageFile::load(&std::fs::read_to_string(lab().join("usage.toml")).unwrap(), &scope).unwrap();
 
+    // The browser's own path to the target: vf's proxy, with its own kernel, client and ledger.
+    let browser = if with_browser {
+        let mut bk = Kernel::new(scope.clone());
+        bk.arm(Utc::now(), 1).unwrap();
+        let vault = Arc::new(FileVault::parse(&vault).unwrap());
+        let bl = path.with_extension("browser.jsonl");
+        let _ = std::fs::remove_file(&bl);
+        let state = Arc::new(tokio::sync::Mutex::new(vf_bus::proxy::ProxyState {
+            kernel: bk,
+            client: Client::new(scope.clone(), vault.clone()).unwrap(),
+            ledger: Ledger::create(&bl).unwrap(),
+            history: vf_bus::history::History::in_memory().unwrap(),
+            scope: scope.clone(),
+            vault,
+            as_principal: None,
+            tap: Vec::new(),
+        }));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        let st = state.clone();
+        tokio::spawn(async move { vf_bus::proxy::serve(l, st, None, std::future::pending()).await });
+        Some(vf_model::BrowserCtx {
+            browser: vf_browser::Browser::find().expect("a Chromium for the browser channel"),
+            proxy: state,
+            addr,
+            budget: std::time::Duration::from_secs(3),
+        })
+    } else {
+        None
+    };
     let model = {
         let mut approver = LabAutoApprove;
         let mut d = Discovery::new(&mut kernel, &mut client, &mut ledger, &mut approver, [8; 32], "disc");
+        if let Some(b) = browser {
+            d = d.with_browser(b);
+        }
         d.run(&usage).await.unwrap()
     };
     let a = analyze(&model, &scope);
@@ -96,12 +136,12 @@ async fn discover(variant: twinlab::Variant) -> (Model, Vec<Found>, usize) {
     let ledger_text = std::fs::read_to_string(&path).unwrap();
     assert!(!ledger_text.contains("lab-A_") && !ledger_text.contains("pw-B_member"), "no credential in the ledger");
     vf_ledger::verify_file(&path).unwrap();
-    (model, found, a.candidates.len())
+    Out { model, found, candidates: a.candidates.len(), browser: a.browser }
 }
 
 #[tokio::test]
 async fn the_lattice_finds_the_twin_bugs_with_no_hand_written_test() {
-    let (model, found, candidates) = discover(twinlab::Variant::Vulnerable).await;
+    let Out { model, found, candidates, .. } = discover(twinlab::Variant::Vulnerable, false).await;
     println!("{} cells, {} requests, {candidates} candidates", model.cells.len(), model.requests);
     let finding = |id: &str| {
         found.iter().find(|f| f.test == id).unwrap_or_else(|| {
@@ -109,22 +149,53 @@ async fn the_lattice_finds_the_twin_bugs_with_no_hand_written_test() {
         })
     };
     // H1: another tenant reads an invoice through v1; v2 and the invoice list deny them.
-    assert_eq!(finding("disc.invoice.read-note.api-v1.othertenant").outcome, "finding");
+    assert_eq!(finding("disc.invoice.read-note.api-v1.invoices.othertenant").outcome, "finding");
     // F1: a member reads a project's internal notes through the export; the project page hides them.
-    assert_eq!(finding("disc.project.read-internal-notes.export.lowprivilegemember").outcome, "finding");
+    assert_eq!(finding("disc.project.read-internal-notes.export.projects.lowprivilegemember").outcome, "finding");
     // F2: a member reads an event of a project it isn't in, by id; the event list hides it. Its id is
     // never listed, so the attack complexity is high.
-    let f2 = finding("disc.event.read-message.api-v1.lowprivilegemember");
+    let f2 = finding("disc.event.read-message.api-v1.events.lowprivilegemember");
     assert_eq!(f2.outcome, "finding");
     assert!(f2.caveats.iter().any(|c| c.contains("IdSourceNotDemonstrated")), "{:?}", f2.caveats);
     // H2: a member deletes a project through v1; v2 refuses them.
-    assert_eq!(finding("disc.project.delete.api-v1.lowprivilegemember").outcome, "finding");
+    assert_eq!(finding("disc.project.delete.api-v1.projects.lowprivilegemember").outcome, "finding");
     let findings = found.iter().filter(|f| f.outcome == "finding").count();
     assert_eq!(findings, 4, "exactly the four bugs the lattice can see, nothing else");
 }
 
 #[tokio::test]
 async fn nothing_on_the_fixed_twin() {
-    let (_, found, _) = discover(twinlab::Variant::Fixed).await;
-    assert!(found.iter().all(|f| f.outcome != "finding"), "0 findings on the fixed twin");
+    let out = discover(twinlab::Variant::Fixed, false).await;
+    assert!(out.found.iter().all(|f| f.outcome != "finding"), "0 findings on the fixed twin");
+}
+
+/// The browser channel: the activity page, rendered in headless Chromium as every principal through vf's
+/// proxy, shows tenant A's invoice note in B_member's DOM, and the SSE stream behind it becomes B1's test.
+#[tokio::test]
+async fn browser_channel_canaries_on_the_vulnerable_twin_only() {
+    let vuln = discover(twinlab::Variant::Vulnerable, true).await;
+    let cross_tenant_dom = |o: &Out| {
+        o.browser.iter().any(|b| {
+            b.viewer == "B_member" && b.owner == "A_member" && b.channel == vf_model::Channel::Dom && b.field == "note"
+        })
+    };
+    assert!(cross_tenant_dom(&vuln), "tenant A's canary rendered in B_member's browser: {:?}", vuln.browser);
+    assert!(vuln.browser.iter().any(|b| b.viewer == "B_member" && b.channel == vf_model::Channel::Sse));
+    let b1 = vuln.found.iter().find(|f| f.test == "disc.invoice.read-note.api-v1.activity.othertenant");
+    assert_eq!(b1.map(|f| f.outcome.as_str()), Some("finding"), "B1, from the stream the page opened");
+    let findings = vuln.found.iter().filter(|f| f.outcome == "finding").count();
+    assert_eq!(
+        findings,
+        5,
+        "the four door contradictions, and B1 through the stream the page opened: {:?}",
+        vuln.found.iter().map(|f| (&f.test, &f.outcome)).collect::<Vec<_>>()
+    );
+
+    let fixed = discover(twinlab::Variant::Fixed, true).await;
+    assert!(
+        !cross_tenant_dom(&fixed),
+        "nothing of tenant A in tenant B's browser on the fixed twin: {:?}",
+        fixed.browser
+    );
+    assert!(fixed.found.iter().all(|f| f.outcome != "finding"));
 }

@@ -120,6 +120,10 @@ enum Cmd {
         /// Write the tests without running them.
         #[arg(long)]
         no_run: bool,
+        /// Also render the usage's pages in headless Chromium (VF_CHROME, or Playwright's), through vf's
+        /// own proxy, as every principal: the browser channel.
+        #[arg(long)]
+        browser: bool,
     },
     /// Knowledge base: sync sources, build a snapshot, look things up.
     #[command(subcommand)]
@@ -727,6 +731,43 @@ fn kb(cmd: KbCmd) -> Result<String, Fail> {
     }
 }
 
+/// The browser's own path to the target for `vf discover --browser`: vf's proxy, with its own kernel, client
+/// and ledger (`<out>/browser-ledger.jsonl`), on a loopback port.
+fn browser_ctx(
+    rt: &tokio::runtime::Runtime,
+    target: &Target,
+    scope: &vf_core::scope::ScopeFile,
+    out: &std::path::Path,
+) -> Result<vf_model::BrowserCtx, Fail> {
+    let b = vf_browser::Browser::find().map_err(|e| Fail(e.to_string(), 2))?;
+    let vault = load_vault(&target.vault, scope.scope.environment)?;
+    let mut kernel = vf_policy::Kernel::new(scope.clone());
+    kernel.arm(chrono::Utc::now(), target.arm_hours).map_err(|e| Fail(format!("arming: {e}"), 1))?;
+    let lp = out.join("browser-ledger.jsonl");
+    let ledger = vf_ledger::Ledger::create(&lp).map_err(|e| Fail(format!("{}: {e}", lp.display()), 2))?;
+    let state = std::sync::Arc::new(tokio::sync::Mutex::new(vf_bus::proxy::ProxyState {
+        kernel,
+        client: vf_http::Client::new(scope.clone(), vault.clone()).map_err(|e| Fail(e.to_string(), 2))?,
+        ledger,
+        history: vf_bus::history::History::in_memory().map_err(|e| Fail(e.to_string(), 2))?,
+        scope: scope.clone(),
+        vault,
+        as_principal: None,
+        tap: Vec::new(),
+    }));
+    let addr = rt
+        .block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+            let addr = listener.local_addr()?;
+            let st = state.clone();
+            tokio::spawn(async move { vf_bus::proxy::serve(listener, st, None, std::future::pending()).await });
+            Ok::<_, std::io::Error>(addr)
+        })
+        .map_err(|e| Fail(format!("browser proxy: {e}"), 2))?;
+    eprintln!("browser: {} through vf's proxy on {addr}", b.binary().display());
+    Ok(vf_model::BrowserCtx { browser: b, proxy: state, addr, budget: std::time::Duration::from_secs(3) })
+}
+
 /// `--vault keychain` uses the OS keychain; anything else is a vault file.
 fn load_vault(p: &Path, env: vf_core::scope::Environment) -> Result<std::sync::Arc<dyn vf_http::Vault>, Fail> {
     if p.as_os_str() == "keychain" {
@@ -910,6 +951,8 @@ fn bus(cmd: BusCmd) -> Result<String, Fail> {
                 history: open_history(&db)?,
                 scope,
                 vault,
+                as_principal: None,
+                tap: Vec::new(),
             }));
             let ledger_path = l.ledger_path.clone();
             runtime()?.block_on(async move {
@@ -1249,7 +1292,7 @@ fn run(cli: Cli) -> Result<String, Fail> {
         Cmd::Vault(cmd) => vault(cmd),
         Cmd::Pcf(cmd) => pcf(cmd),
         Cmd::Kb(cmd) => kb(cmd),
-        Cmd::Discover { usage, target, out, no_run } => {
+        Cmd::Discover { usage, target, out, no_run, browser } => {
             let mut l = live(&target)?;
             let scope = l.kernel.scope().clone();
             let usage =
@@ -1257,6 +1300,7 @@ fn run(cli: Cli) -> Result<String, Fail> {
             io(std::fs::create_dir_all(out.join("tests")), &out)?;
             let rt = runtime()?;
             let infra = rt.block_on(start_infra(&scope))?;
+            let browser_ctx = if browser { Some(browser_ctx(&rt, &target, &scope, &out)?) } else { None };
             let model = rt
                 .block_on(async {
                     let mut d = vf_model::Discovery::new(
@@ -1267,6 +1311,9 @@ fn run(cli: Cli) -> Result<String, Fail> {
                         l.key,
                         &l.nonce,
                     );
+                    if let Some(b) = browser_ctx {
+                        d = d.with_browser(b);
+                    }
                     d.run(&usage).await
                 })
                 .map_err(|e| Fail(format!("discovery: {e}"), 1))?;
@@ -1324,11 +1371,12 @@ fn run(cli: Cli) -> Result<String, Fail> {
             }
             io(std::fs::write(out.join("summary.md"), &summary), &out)?;
             Ok(format!(
-                "{} cells, {} requests, {} contradictions, {} leads, {} generated tests{}\nwrote {}",
+                "{} cells, {} requests, {} contradictions, {} leads, {} browser-channel sightings, {} generated tests{}\nwrote {}",
                 analysis.cells,
                 model.requests,
                 analysis.candidates.len(),
                 analysis.leads.len(),
+                analysis.browser.len(),
                 generated.len(),
                 if no_run { String::new() } else { format!(", {findings} findings") },
                 out.join("summary.md").display()

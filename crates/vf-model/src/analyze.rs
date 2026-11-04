@@ -15,7 +15,7 @@ use serde::Serialize;
 use vf_core::evidence::AttackerKind;
 use vf_core::scope::ScopeFile;
 
-use crate::{Access, Cell, Door, Model};
+use crate::{Access, Cell, Channel, Door, Model};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum Kind {
@@ -68,9 +68,22 @@ pub fn attacker_kind(scope: &ScopeFile, q: &str, p: &str) -> Option<AttackerKind
     (!scope.roles.outranks(&qp.role, &pp.role)).then_some(AttackerKind::LowPrivilegeMember)
 }
 
+/// A canary another principal saw in a browser channel: the rendered DOM, or a stream the page opened.
+#[derive(Debug, Clone, Serialize)]
+pub struct BrowserSighting {
+    pub object: String,
+    pub field: String,
+    pub owner: String,
+    pub viewer: String,
+    pub door: Door,
+    pub channel: Channel,
+}
+
 pub struct Analysis {
     pub candidates: Vec<Candidate>,
     pub leads: Vec<Lead>,
+    /// Cross-principal canaries in browser channels (DOM, SSE), wherever they were.
+    pub browser: Vec<BrowserSighting>,
     /// Read and delete cells tested ÷ cells the usage implies.
     pub cells: usize,
 }
@@ -80,6 +93,29 @@ pub fn analyze(m: &Model, scope: &ScopeFile) -> Analysis {
         m.cells.iter().find(|c| c.principal == q && c.object == o && c.door == *d && c.access == a)
     };
     let mut candidates: Vec<Candidate> = Vec::new();
+    // A rendered page can't be re-requested as proof (its data comes from the requests behind it), so DOM
+    // cells never become a test's door; they're reported as browser-channel sightings.
+    let is_dom = |d: &Door| m.cells.iter().any(|c| c.door == *d && c.channel == Channel::Dom);
+    let mut browser = Vec::new();
+    for c in &m.cells {
+        if !matches!(c.channel, Channel::Dom | Channel::Sse) || c.fields.is_empty() {
+            continue;
+        }
+        let Some(o) = m.objects.get(&c.object) else { continue };
+        if c.principal == o.owner || attacker_kind(scope, &c.principal, &o.owner).is_none() {
+            continue;
+        }
+        for f in &c.fields {
+            browser.push(BrowserSighting {
+                object: o.name.clone(),
+                field: f.clone(),
+                owner: o.owner.clone(),
+                viewer: c.principal.clone(),
+                door: c.door.clone(),
+                channel: c.channel,
+            });
+        }
+    }
     let mut leads = Vec::new();
     let mut seen: BTreeSet<(String, String, String, Door, String)> = BTreeSet::new();
     for o in m.objects.values() {
@@ -108,11 +144,15 @@ pub fn analyze(m: &Model, scope: &ScopeFile) -> Analysis {
             for f in o.canaries.keys() {
                 let sees =
                     |who: &str, d: &Door| cell(who, &o.name, d, Access::Read).is_some_and(|c| c.fields.contains(f));
-                let allow: Vec<&Door> = doors.iter().copied().filter(|d| sees(q, d)).collect();
-                let deny: Vec<&Door> = doors.iter().copied().filter(|d| sees(p, d) && !sees(q, d)).collect();
-                // Prefer a detail door (it names the object) over a collection.
-                let Some(door) = allow.iter().copied().min_by_key(|d| d.is_collection()) else { continue };
+                let allow: Vec<&Door> = doors.iter().copied().filter(|d| !is_dom(d) && sees(q, d)).collect();
+                let deny: Vec<&Door> =
+                    doors.iter().copied().filter(|d| !is_dom(d) && sees(p, d) && !sees(q, d)).collect();
+                if allow.is_empty() {
+                    continue;
+                }
                 if deny.is_empty() {
+                    // Seen everywhere the owner sees it: no door of the app's own says otherwise.
+                    let door = allow.iter().copied().min_by_key(|d| d.is_collection()).expect("non-empty");
                     leads.push(Lead {
                         object: o.name.clone(),
                         field: f.clone(),
@@ -122,36 +162,39 @@ pub fn analyze(m: &Model, scope: &ScopeFile) -> Analysis {
                     });
                     continue;
                 }
-                let key =
-                    (o.resource.clone(), f.clone(), format!("{kind:?}"), door.generic(&o.name), "read".to_string());
-                if !seen.insert(key) {
-                    continue;
+                // Every door that shows it is its own exposure (a detail page, a stream, an export).
+                for door in allow {
+                    let key =
+                        (o.resource.clone(), f.clone(), format!("{kind:?}"), door.generic(&o.name), "read".to_string());
+                    if !seen.insert(key) {
+                        continue;
+                    }
+                    let negative = m
+                        .principals
+                        .iter()
+                        .filter(|r| *r != p && *r != q && !sees(r, door))
+                        .min_by_key(|r| *r != "anonymous")
+                        .cloned()
+                        .unwrap_or_else(|| "anonymous".into());
+                    let evidence = [cell(q, &o.name, door, Access::Read), cell(q, &o.name, deny[0], Access::Read)]
+                        .into_iter()
+                        .flatten()
+                        .map(|c| c.ledger_ref.clone())
+                        .collect();
+                    candidates.push(Candidate {
+                        kind: Kind::Read { field: f.clone() },
+                        object: o.name.clone(),
+                        resource: o.resource.clone(),
+                        owner: p.clone(),
+                        attacker: q.clone(),
+                        attacker_kind: kind,
+                        door: door.clone(),
+                        intent: deny.iter().take(2).map(|d| (*d).clone()).collect(),
+                        negative,
+                        id_sources: id_sources.clone(),
+                        evidence,
+                    });
                 }
-                let negative = m
-                    .principals
-                    .iter()
-                    .filter(|r| *r != p && *r != q && !sees(r, door))
-                    .min_by_key(|r| *r != "anonymous")
-                    .cloned()
-                    .unwrap_or_else(|| "anonymous".into());
-                let evidence = [cell(q, &o.name, door, Access::Read), cell(q, &o.name, deny[0], Access::Read)]
-                    .into_iter()
-                    .flatten()
-                    .map(|c| c.ledger_ref.clone())
-                    .collect();
-                candidates.push(Candidate {
-                    kind: Kind::Read { field: f.clone() },
-                    object: o.name.clone(),
-                    resource: o.resource.clone(),
-                    owner: p.clone(),
-                    attacker: q.clone(),
-                    attacker_kind: kind,
-                    door: door.clone(),
-                    intent: deny.into_iter().take(2).cloned().collect(),
-                    negative,
-                    id_sources: id_sources.clone(),
-                    evidence,
-                });
             }
             // Deletes.
             let allowed = |who: &str, d: &Door| cell(who, &o.name, d, Access::Delete).is_some_and(|c| c.allowed);
@@ -197,7 +240,7 @@ pub fn analyze(m: &Model, scope: &ScopeFile) -> Analysis {
         }
     }
     let cells = m.cells.iter().filter(|c: &&Cell| c.access == Access::Read || c.access == Access::Delete).count();
-    Analysis { candidates, leads, cells }
+    Analysis { candidates, leads, browser, cells }
 }
 
 /// The lattice as Markdown: per object, principal × door, `✓` allowed, `·` denied; read cells list the fields
@@ -274,6 +317,24 @@ pub fn markdown(m: &Model, a: &Analysis, scope: &ScopeFile) -> String {
                 c.attacker_kind,
                 c.door.describe(scope),
                 strict.join(", ")
+            ));
+        }
+    }
+    if !a.browser.is_empty() {
+        s.push_str("\n**Browser channel** (seen by another principal in a real browser, through vf's proxy)\n\n");
+        for b in &a.browser {
+            s.push_str(&format!(
+                "- {} sees `{}` of {} (owner {}) in the {} of {}\n",
+                b.viewer,
+                b.field,
+                b.object,
+                b.owner,
+                match b.channel {
+                    Channel::Dom => "rendered DOM",
+                    Channel::Sse => "event stream",
+                    _ => "page traffic",
+                },
+                b.door.describe(scope)
             ));
         }
     }

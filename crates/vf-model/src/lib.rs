@@ -90,6 +90,28 @@ pub struct Object {
     pub updates: Vec<usize>,
 }
 
+/// Where a canary was seen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+pub enum Channel {
+    /// An HTTP response vf requested itself.
+    #[default]
+    Http,
+    /// A response the browser's page requested (through vf's proxy) while rendering.
+    PageRequest,
+    /// A Server-Sent Events stream the page opened.
+    Sse,
+    /// The page's rendered DOM.
+    Dom,
+}
+
+/// The browser side of discovery: a browser, and vf's proxy it goes through.
+pub struct BrowserCtx {
+    pub browser: vf_browser::Browser,
+    pub proxy: vf_bus::proxy::Shared,
+    pub addr: std::net::SocketAddr,
+    pub budget: std::time::Duration,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum Access {
     Read,
@@ -111,6 +133,7 @@ pub struct Cell {
     pub status: u16,
     /// Ledger hash of the response.
     pub ledger_ref: String,
+    pub channel: Channel,
 }
 
 /// What discovery learned.
@@ -122,6 +145,9 @@ pub struct Model {
     pub principals: Vec<String>,
 }
 
+/// `(url, response headers, response body)` of each request a page made.
+type Tapped = Vec<vf_bus::proxy::Tapped>;
+
 pub struct Discovery<'a> {
     pub kernel: &'a mut Kernel,
     pub client: &'a mut Client,
@@ -131,6 +157,7 @@ pub struct Discovery<'a> {
     pub run_id: String,
     scope: ScopeFile,
     requests: u32,
+    browser: Option<BrowserCtx>,
 }
 
 fn definitive(status: u16) -> bool {
@@ -147,7 +174,49 @@ impl<'a> Discovery<'a> {
         run_id: &str,
     ) -> Self {
         let scope = kernel.scope().clone();
-        Self { kernel, client, ledger, approver, campaign_key, run_id: run_id.into(), scope, requests: 0 }
+        Self {
+            kernel,
+            client,
+            ledger,
+            approver,
+            campaign_key,
+            run_id: run_id.into(),
+            scope,
+            requests: 0,
+            browser: None,
+        }
+    }
+
+    /// Also render the usage's pages in a real browser, through vf's proxy, as every principal.
+    pub fn with_browser(mut self, b: BrowserCtx) -> Self {
+        self.browser = Some(b);
+        self
+    }
+
+    /// Render a page as `principal`: the rendered DOM, and every response the page requested on the way.
+    async fn render(&mut self, principal: &str, door: &str, path: &str) -> Result<(String, Tapped), DiscoverError> {
+        let Some(b) = &self.browser else { return Ok((String::new(), Vec::new())) };
+        let Some(d) = self.scope.door(door) else { return stop(format!("door {door} isn't in the scope")) };
+        let url = format!("{}{path}", d.base.trim_end_matches('/'));
+        {
+            let mut st = b.proxy.lock().await;
+            st.as_principal = Some(principal.to_string());
+            st.tap.clear();
+        }
+        let dom =
+            b.browser.render(b.addr, &url, b.budget).await.map_err(|e| DiscoverError::Stop(format!("browser: {e}")));
+        let tap = {
+            let mut st = b.proxy.lock().await;
+            st.as_principal = None;
+            std::mem::take(&mut st.tap)
+        };
+        let dom = dom?;
+        self.ledger.append(
+            Kind::Note,
+            json!({"source": "discover", "event": "rendered", "page": url, "as": principal,
+                   "dom_sha256": hex::encode(Sha256::digest(dom.as_bytes())), "requests": tap.len()}),
+        )?;
+        Ok((dom, tap))
     }
 
     /// One request through the kernel, the Session Keeper and the client, in the ledger.
@@ -389,6 +458,29 @@ impl<'a> Discovery<'a> {
             }
         }
 
+        // 2b. Pages in a real browser, as every principal: the DOM, and what the page fetched on the way.
+        if self.browser.is_some() {
+            for page in &u.page {
+                for q in &principals {
+                    let (dom, tap) = self.render(q, &page.door, &page.path).await?;
+                    let pd = Door { door: page.door.clone(), method: Method::Get, path: page.path.clone() };
+                    for o in m.objects.values() {
+                        m.cells.push(Cell { channel: Channel::Dom, ..read_text(q, o, &pd, &dom, 200, String::new()) });
+                    }
+                    for (url, headers, body) in &tap {
+                        let Some(d) = door_of(&self.scope, url) else { continue };
+                        let sse = headers
+                            .iter()
+                            .any(|(k, v)| k.eq_ignore_ascii_case("content-type") && v.starts_with("text/event-stream"));
+                        let channel = if sse { Channel::Sse } else { Channel::PageRequest };
+                        for o in m.objects.values() {
+                            m.cells.push(Cell { channel, ..read_text(q, o, &d, body, 200, String::new()) });
+                        }
+                    }
+                }
+            }
+        }
+
         // 3. Delete cells, on sacrificial copies the owner then reads back.
         for name in &names {
             let o = m.objects[name].clone();
@@ -427,6 +519,7 @@ impl<'a> Discovery<'a> {
                         id_visible: false,
                         status: x.status,
                         ledger_ref: r,
+                        channel: Channel::Http,
                     });
                     if !gone && let Some(od) = &owner_delete {
                         let p = Self::resolve(&od.path, &view);
@@ -448,9 +541,27 @@ impl<'a> Discovery<'a> {
 }
 
 fn read_cell(q: &str, o: &Object, d: &Door, x: &Exchange, ledger_ref: String) -> Cell {
+    read_text(q, o, d, &x.body, x.status, ledger_ref)
+}
+
+/// The scope door a URL is under (the longest base that prefixes it), with the path relative to it.
+fn door_of(scope: &ScopeFile, url: &str) -> Option<Door> {
+    let u = Url::parse(url).ok()?;
+    let (d, base) = scope
+        .door
+        .iter()
+        .filter_map(|d| Url::parse(&d.base).ok().map(|b| (d, b)))
+        .filter(|(_, b)| b.origin() == u.origin() && u.path().starts_with(b.path().trim_end_matches('/')))
+        .max_by_key(|(_, b)| b.path().len())?;
+    let path = u.path()[base.path().trim_end_matches('/').len()..].to_string();
+    let path = if path.is_empty() { "/".to_string() } else { path };
+    Some(Door { door: d.id.clone(), method: Method::Get, path })
+}
+
+fn read_text(q: &str, o: &Object, d: &Door, body: &str, status: u16, ledger_ref: String) -> Cell {
     let fields: BTreeSet<String> =
-        o.canaries.iter().filter(|(_, c)| x.body.contains(c.as_str())).map(|(f, _)| f.clone()).collect();
-    let id_visible = !vf_oracle::find_token(&x.body, &o.id).is_empty();
+        o.canaries.iter().filter(|(_, c)| body.contains(c.as_str())).map(|(f, _)| f.clone()).collect();
+    let id_visible = !vf_oracle::find_token(body, &o.id).is_empty();
     let allowed = if o.canaries.is_empty() { id_visible } else { !fields.is_empty() };
     Cell {
         principal: q.into(),
@@ -460,7 +571,8 @@ fn read_cell(q: &str, o: &Object, d: &Door, x: &Exchange, ledger_ref: String) ->
         allowed,
         fields,
         id_visible,
-        status: x.status,
+        status,
         ledger_ref,
+        channel: Channel::Http,
     }
 }

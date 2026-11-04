@@ -1,0 +1,15 @@
+[package]
+name = "vf-browser"
+description = "Render pages in headless Chromium through vf's own proxy, for browser-channel canaries."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+tokio = { workspace = true, features = ["process"] }
+thiserror.workspace = true
+
+[lints]
+workspace = true

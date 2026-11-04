@@ -107,6 +107,11 @@ door = "pay-portal"
 method = "GET"
 path = "/B/invoices"
 
+# The activity page, in a real browser (vf discover --browser renders it as every principal).
+[[page]]
+door = "web"
+path = "/activity.html"
+
 # Everyone cleans up after themselves (run last).
 [[action]]
 as = "A_member"

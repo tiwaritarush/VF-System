@@ -20,7 +20,7 @@ The verifier runs end to end: a DSL test goes through the kernel and the HTTP cl
 
 | Twin | Result |
 |---|---|
-| Vulnerable | 11 findings, each with the expected claim type, caveats and metrics: AC:H for the unlisted event ID, delegated authority with PR:H, inferred impact for the readable secret and observed SI:L once a delivery forged with it is accepted, control bypass for ignored scopes, and the same bug as a validation issue on a plan without the feature |
+| Vulnerable | 12 findings, each with the expected claim type, caveats and metrics: AC:H for the unlisted event ID, delegated authority with PR:H, inferred impact for the readable secret and observed SI:L once a delivery forged with it is accepted, control bypass for ignored scopes, and the same bug as a validation issue on a plan without the feature |
 | Fixed | **0 findings**, including H1, which answers 200 with an error body |
 | Traps | Account transparency is a design question because the reviewed docs say members can see settings; the public project, because the object says `public: true`; the magic-link race is void by preflight, with zero requests sent; a cross-tenant user enumeration, a type the program excludes, is filed as a note and never reported |
 
@@ -42,7 +42,7 @@ Credentials can live in the **OS keychain** (`vf vault put | import | check | rm
 
 **Findings come classified, and nothing else is passed off as one.** A knowledge base built from the publishers' own data (OWASP Top 10, API Top 10, ASVS, WSTG and Cheat Sheets, NIST SP 800-53, CISA KEV, GitHub advisories, CVE records) tags every finding with CWE, OWASP, ASVS, WSTG and NIST, each tag labeled as an official crosswalk or vf's own mapping, and signs that into the PCF with the snapshot hash. Reports add WSTG coverage and a separate, explicitly unverified section of version-based exposure (on the twin: an old lodash and an Apache 2.4.49 that CISA lists as known exploited), never counted as findings.
 
-**It finds bugs nobody wrote a test for.** `vf discover` replays a file of benign usage (each principal doing ordinary things with its own data) with canaries planted in its fields, then tests every principal against every door to every object (the Access Lattice), traces where each canary resurfaces (the Flow Graph), and writes a test for every place the app contradicts itself: one door allows what another denies. On the twin lab it finds four of the planted bugs this way (a cross-tenant invoice read, internal notes through the export, an event read by id, a project delete through v1), with the stricter door as app-derived intent and no lab ground truth; on the fixed twin, nothing.
+**It finds bugs nobody wrote a test for.** `vf discover` replays a file of benign usage (each principal doing ordinary things with its own data) with canaries planted in its fields, then tests every principal against every door to every object (the Access Lattice), traces where each canary resurfaces (the Flow Graph), and writes a test for every place the app contradicts itself: one door allows what another denies. On the twin lab it finds four of the planted bugs this way (a cross-tenant invoice read, internal notes through the export, an event read by id, a project delete through v1), with the stricter door as app-derived intent and no lab ground truth; on the fixed twin, nothing. With `--browser` it also renders pages in headless Chromium as every principal (the browser holds no credential; every request goes through vf's proxy and kernel) and finds a fifth: another tenant's invoice in the activity page's DOM, carried by its event stream.
 
 **On a third-party app too:** [VAmPI](lab/thirdparty/vampi/README.md), a vulnerable API someone else wrote, has a `vulnerable=1/0` switch, so it's a twin pair vf didn't design. Its vulnerable instance gives exactly its three documented bugs as findings (BOLA at AC:L, admin registration at PR:N, another user's password at VC:H/VI:H); its fixed instance gives 0.
 
@@ -71,6 +71,7 @@ crates/
   vf-session  Session Keeper: declared logins, re-login, second factors from a person
   vf-kb       knowledge base: snapshots, classification, WSTG coverage, version exposure
   vf-model    Access Lattice + Canary Flow Graph: discovery from benign usage, generated tests
+  vf-browser  headless Chromium through vf's proxy, for the browser channel
 lab/
   twinlab     twin app: --variant vulnerable | fixed; vf-tests/ is the exit-gate suite
   lab.sh      one-command lab, prepare (signed scopes + vault), exit-gate

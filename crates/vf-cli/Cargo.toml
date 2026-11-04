@@ -25,6 +25,7 @@ vf-report.workspace = true
 vf-infra.workspace = true
 vf-kb.workspace = true
 vf-model.workspace = true
+vf-browser.workspace = true
 url.workspace = true
 toml.workspace = true
 vf-http.workspace = true

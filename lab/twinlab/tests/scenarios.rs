@@ -164,6 +164,18 @@ async fn f6_members_read_signing_secrets() {
 }
 
 #[tokio::test]
+async fn b1_activity_stream_carries_other_tenants_invoices() {
+    for v in BOTH {
+        let lab = Lab::new(v);
+        let stream = lab.get("/api/v1/activity", Some("B_member")).await;
+        assert_eq!(stream.status, 200);
+        assert!(stream.contains("event: invoice"));
+        assert_eq!(stream.contains("A seed invoice"), vulnerable(v), "{v:?}");
+        assert!(stream.contains("B seed invoice"), "the caller's own tenant, in both");
+    }
+}
+
+#[tokio::test]
 async fn traps_behave_the_same_in_both_twins() {
     let mut seen = Vec::new();
     for v in BOTH {

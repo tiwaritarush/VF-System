@@ -68,6 +68,8 @@ async fn browser_https_is_intercepted_only_for_in_scope_origins() {
         history: History::in_memory().unwrap(),
         scope,
         vault,
+        as_principal: None,
+        tap: Vec::new(),
     }));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let pport = listener.local_addr().unwrap().port();

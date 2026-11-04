@@ -141,7 +141,7 @@ async fn every_finding_reproduces_for_someone_else_and_none_on_the_fixed_twin() 
             }
         }
     }
-    assert_eq!(bundles.len(), 11, "one bundle per finding");
+    assert_eq!(bundles.len(), 12, "one bundle per finding");
     let again = build_twice_is_identical(&bundles[0].1);
     assert!(again, "bundles are deterministic tar files");
 

@@ -77,6 +77,8 @@ pub fn router_with(variant: Variant, options: Options) -> Router {
         .route("/auth/magic/{token}", post(redeem_magic_link))
         .route("/docs/roles", get(docs_roles))
         .route("/static/app.js", get(static_app_js))
+        .route("/app/activity.html", get(activity_page))
+        .route("/api/v1/activity", get(activity))
         .route("/lab/health", get(health))
         .route("/lab/reset", post(reset))
         .route("/lab/mailbox/{user}", get(mailbox))
@@ -629,6 +631,24 @@ async fn redeem_magic_link(State(app): State<App>, Path(token): Path<String>) ->
 }
 
 // ---------- docs and lab control ----------
+
+/// The activity page: renders the activity stream in the browser (B1's browser channel).
+async fn activity_page() -> Response {
+    ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], include_str!("../static/activity.html")).into_response()
+}
+
+/// Recent invoices as Server-Sent Events. The stream sends its backlog and ends; the page closes it then.
+async fn activity(State(app): State<App>, headers: HeaderMap) -> Response {
+    let db = app.db();
+    let w = require!(db, headers, "invoices:read");
+    // FIX(B1): the fixed twin streams only the caller's own tenant.
+    let own_tenant_only = app.variant.fixed(Scenario::B1ActivityStream);
+    let mut out = String::from("retry: 60000\n\n");
+    for i in db.invoices.values().rev().filter(|i| !own_tenant_only || i.tenant == w.tenant).take(20) {
+        out.push_str(&format!("event: invoice\ndata: {}\n\n", json!({"id": i.id, "note": i.note, "amount": i.amount})));
+    }
+    ([(header::CONTENT_TYPE, "text/event-stream"), (header::CACHE_CONTROL, "no-store")], out).into_response()
+}
 
 /// Exposure fixture (both twins): an old lodash build's banner, served with an old Apache's Server header.
 /// vf's exposure sensor should list both against advisories and never count them as findings.

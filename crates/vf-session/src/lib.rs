@@ -85,11 +85,11 @@ pub enum Failure {
 /// A second factor goes to a person through `approver`. Returns how many requests the login took (0 if the
 /// session was live or the principal doesn't log in). Every request goes through `kernel` and is in `ledger`
 /// (the unfilled body's hash; the response only as a hash, since it holds the session).
-pub async fn ensure(
+pub async fn ensure<A: Approver + ?Sized>(
     kernel: &mut Kernel,
     client: &mut Client,
     ledger: &mut Ledger,
-    approver: &mut dyn Approver,
+    approver: &mut A,
     principal: &str,
 ) -> Result<u32, Failure> {
     if !client.needs_login(principal) {

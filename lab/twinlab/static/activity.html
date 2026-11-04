@@ -1,0 +1,20 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Activity</title></head>
+<body>
+<h1>Recent invoices</h1>
+<ul id="feed"></ul>
+<script>
+  // Renders the activity stream. The stream sends its backlog and ends; stop instead of reconnecting.
+  const feed = document.getElementById("feed");
+  const es = new EventSource("/api/v1/activity");
+  es.addEventListener("invoice", (e) => {
+    const d = JSON.parse(e.data);
+    const li = document.createElement("li");
+    li.textContent = "#" + d.id + ": " + d.note;
+    feed.append(li);
+  });
+  es.onerror = () => es.close();
+</script>
+</body>
+</html>

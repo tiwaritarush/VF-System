@@ -13,6 +13,10 @@
 //!   finishes TLS with the browser using a leaf certificate from vf's local CA and handles each request
 //!   inside exactly like plain HTTP. A CONNECT to an out-of-scope origin is refused before any TLS, and
 //!   nothing is tunneled. Without a CA, CONNECT gets 501.
+//! - **Automated browsing** (`as_principal`): a browser vf drives (Phase 3 capture) holds no credentials at all.
+//!   Every request is sent as that principal, with its vault credential (or Session Keeper session); a
+//!   request that carries a credential of its own is blocked, and writes are refused: page scripts can read,
+//!   never act. Responses are also kept in `tap`, for the flow graph.
 
 use std::sync::Arc;
 
@@ -37,6 +41,9 @@ use crate::tls::InterceptionCa;
 
 pub const MAX_REQUEST_BODY: usize = 10 * 1024 * 1024;
 
+/// A relayed response, for automated browsing: `(url, response headers, response body)`.
+pub type Tapped = (String, Vec<(String, String)>, String);
+
 pub struct ProxyState {
     pub kernel: Kernel,
     pub client: Client,
@@ -44,6 +51,10 @@ pub struct ProxyState {
     pub history: History,
     pub scope: ScopeFile,
     pub vault: Arc<dyn Vault>,
+    /// Automated browsing: send everything as this principal (see the module docs).
+    pub as_principal: Option<String>,
+    /// Automated browsing: `(url, response headers, response body)` of each request relayed.
+    pub tap: Vec<Tapped>,
 }
 
 pub type Shared = Arc<Mutex<ProxyState>>;
@@ -108,10 +119,22 @@ async fn handle(State(state): State<Shared>, req: Request) -> Response {
             .append(Kind::Note, json!({"event": "proxy_blocked", "reason": "out_of_scope", "host": url.host_str()}));
         return refuse(StatusCode::FORBIDDEN, "out of scope; vf doesn't send it");
     }
-    let principal = match attribute(&st.scope, st.vault.as_ref(), &headers) {
-        Attribution::Principal(p) => p,
-        Attribution::Anonymous => "anonymous".into(),
-        Attribution::Unknown => {
+    let principal = match (&st.as_principal, attribute(&st.scope, st.vault.as_ref(), &headers)) {
+        (Some(p), Attribution::Anonymous) => {
+            if m.changes_state() {
+                return refuse(StatusCode::FORBIDDEN, "automated browsing is read-only");
+            }
+            p.clone()
+        }
+        (Some(_), _) => {
+            let _ = st
+                .ledger
+                .append(Kind::Note, json!({"event": "proxy_blocked", "reason": "credential_in_automated_browser"}));
+            return refuse(StatusCode::FORBIDDEN, "an automated browser carries no credentials of its own");
+        }
+        (None, Attribution::Principal(p)) => p,
+        (None, Attribution::Anonymous) => "anonymous".into(),
+        (None, Attribution::Unknown) => {
             let _ = st.ledger.append(
                 Kind::Note,
                 json!({"event": "proxy_blocked", "reason": "unknown_credential", "url": url.as_str()}),
@@ -130,6 +153,14 @@ async fn handle(State(state): State<Shared>, req: Request) -> Response {
         .collect();
     intent.body = (!body.is_empty()).then(|| body.to_vec());
 
+    if st.as_principal.is_some() {
+        let p = principal.clone();
+        if let Err(e) =
+            vf_session::ensure(&mut st.kernel, &mut st.client, &mut st.ledger, &mut vf_policy::DenyWrites, &p).await
+        {
+            return refuse(StatusCode::FORBIDDEN, &e.to_string());
+        }
+    }
     let armed = match st.kernel.authorize(intent.clone(), chrono::Utc::now(), None) {
         Ok(a) => a,
         Err(Denied::NeedsApproval(digest)) => {
@@ -160,6 +191,9 @@ async fn handle(State(state): State<Shared>, req: Request) -> Response {
         json!({"source": "proxy", "status": x.status, "length": x.body.len(), "sha256": hex::encode(Sha256::digest(x.body.as_bytes()))}),
     );
     let url = armed.intent().url.clone();
+    if st.as_principal.is_some() {
+        st.tap.push((url.to_string(), x.headers.clone(), x.body.clone()));
+    }
     let scope = st.scope.clone();
     let _ = st.history.insert(
         &scope,

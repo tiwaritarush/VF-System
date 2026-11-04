@@ -38,6 +38,16 @@ path = "/invoices/{inv_a}"                          # {name}: an object created 
 
 Every request goes through the kernel (writes need approval like any other) and into the ledger, and login principals go through the Session Keeper.
 
+5. **Browser channel** (`--browser`). Each `[[page]]` in the usage is rendered in headless Chromium as every principal: its scripts run, its fetches and `EventSource` streams happen, and the rendered DOM comes back. The browser holds **no credential** and reaches nothing directly: every request goes through vf's recording proxy in automated mode (`--proxy-bypass-list=<-loopback>`, so not even loopback is exempt), which sends it through its own kernel, client and ledger (`browser-ledger.jsonl`) as that principal, refuses writes, and blocks a request carrying a credential of its own. The DOM and every response the page fetched (SSE streams included) become cells with a channel: `dom`, `sse` or `page_request`.
+
+```toml
+[[page]]
+door = "web"
+path = "/activity.html"
+```
+
+A DOM cell is never a generated test's door (a page's data comes from the requests behind it): cross-principal canaries in the DOM or a stream are listed as **browser-channel sightings**, and the stream or fetch that carried them is tested like any HTTP door.
+
 ## 3. Contradictions
 
 For an object owned by P and another principal Q (skipped if Q outranks P in P's tenant: presumed authorized):
@@ -63,6 +73,7 @@ Candidates are de-duplicated per resource, field, attacker kind and door, so the
 |---|---|---|
 | Cells (requests) | 295 (310) | 295 (311) |
 | Contradictions → generated tests | 4 | 0 |
-| Findings | 4: H1 (other tenant reads an invoice via v1; v2 and the list deny), F1 (member reads internal notes via the export; the project page hides them), F2 (member reads another project's event by id; the event list hides it; AC:H), H2 (member deletes a project via v1; v2 refuses) | **0** |
+| Findings | 4: H1 (other tenant reads an invoice via v1; v2 and the list deny), F1 (member reads internal notes via the export; the project page hides them), F2 (member reads another project's event by id; the event list hides it; AC:H), H2 (member deletes a project via v1; v2 refuses). With `--browser`, 5: also B1 (the activity page's event stream carries tenant A's invoices to tenant B; the invoice list doesn't) | **0** |
+| Browser channel (`--browser`) | tenant A's invoice canary in tenant B's rendered DOM and event stream | only same-tenant sightings (members of tenant A seeing tenant A's invoices) |
 
 Each discovered finding has the same CVSS vector as its hand-written counterpart. The other planted bugs (H3, F3–F6) aren't contradictions between doors; they need the lattice's later engines: policy learning, intent mining from the UI, and property-level experiments.
