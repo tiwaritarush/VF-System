@@ -97,6 +97,7 @@ fn value_string(v: &Value) -> String {
 fn oracle_kind(e: &Expect) -> OracleKind {
     match e {
         Expect::CanaryPresent { .. } => OracleKind::CanaryPresent,
+        Expect::CanaryAbsent { .. } => OracleKind::CanaryAbsent,
         Expect::ValuePresent { .. } => OracleKind::ValuePresent,
         Expect::ExactValue { .. } => OracleKind::ExactValue,
         Expect::RecordPresent { .. } => OracleKind::RecordPresent,
@@ -539,7 +540,8 @@ impl<'a> Executor<'a> {
                         obs.negative.add(kind, fired, r);
                     }
                     StepRole::IntentDoor => {
-                        let door = b.values.get(step.door.trim_matches(['{', '}'])).cloned().unwrap_or_default();
+                        let checks = step.via.as_deref().unwrap_or(&step.door);
+                        let door = b.values.get(checks.trim_matches(['{', '}'])).cloned().unwrap_or_default();
                         *obs.intent_doors.entry(door).or_default() |= fired;
                     }
                     StepRole::Breadth => obs.breadth_fired |= fired,
@@ -841,9 +843,10 @@ impl<'a> Executor<'a> {
         let o = evaluate(expect, &resp, b).map_err(|e| Halt::Stop(format!("step \"{}\": {e}", step.id)))?;
         // Only vf-created tokens are stored in clear (PCF spec §3).
         let token = match expect {
-            Expect::CanaryPresent { canary } | Expect::OobCallback { canary } | Expect::BrowserBeacon { canary } => {
-                b.canaries.get(canary).cloned()
-            }
+            Expect::CanaryPresent { canary }
+            | Expect::CanaryAbsent { canary }
+            | Expect::OobCallback { canary }
+            | Expect::BrowserBeacon { canary } => b.canaries.get(canary).cloned(),
             Expect::ValuePresent { value } => b.resolve(value).ok(),
             Expect::ExactValue { json_path, .. } => Some(json_path.clone()),
             Expect::RecordPresent { fields } => Some(fields.keys().cloned().collect::<Vec<_>>().join(",")),
@@ -1236,7 +1239,7 @@ impl<'a> Executor<'a> {
 /// The token a baseline oracle looked for: where in the owner's view the asset is.
 fn oracle_token(e: &Expect, b: &Bindings) -> Option<String> {
     match e {
-        Expect::CanaryPresent { canary } => b.canaries.get(canary).cloned(),
+        Expect::CanaryPresent { canary } | Expect::CanaryAbsent { canary } => b.canaries.get(canary).cloned(),
         Expect::ValuePresent { value } => b.resolve(value).ok(),
         Expect::ExactValue { equals, .. } => Some(value_string(equals)),
         Expect::RecordPresent { fields } => fields.values().find_map(|v| v.as_str()).and_then(|s| b.resolve(s).ok()),

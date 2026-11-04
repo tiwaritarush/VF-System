@@ -107,6 +107,20 @@ enum Cmd {
         #[arg(long)]
         coverage: Option<PathBuf>,
     },
+    /// Access Lattice + Flow Graph: replay benign usage with canaries, test every principal against every door
+    /// to every object, and write (and run) a test for every place the app contradicts itself.
+    Discover {
+        /// A `vf.usage/1` file.
+        usage: PathBuf,
+        #[command(flatten)]
+        target: Target,
+        /// Where the lattice, the generated tests and the summary go.
+        #[arg(long)]
+        out: PathBuf,
+        /// Write the tests without running them.
+        #[arg(long)]
+        no_run: bool,
+    },
     /// Knowledge base: sync sources, build a snapshot, look things up.
     #[command(subcommand)]
     Kb(KbCmd),
@@ -1235,6 +1249,91 @@ fn run(cli: Cli) -> Result<String, Fail> {
         Cmd::Vault(cmd) => vault(cmd),
         Cmd::Pcf(cmd) => pcf(cmd),
         Cmd::Kb(cmd) => kb(cmd),
+        Cmd::Discover { usage, target, out, no_run } => {
+            let mut l = live(&target)?;
+            let scope = l.kernel.scope().clone();
+            let usage =
+                vf_model::usage::UsageFile::load(&read(&usage)?, &scope).map_err(|e| Fail(format!("usage: {e}"), 2))?;
+            io(std::fs::create_dir_all(out.join("tests")), &out)?;
+            let rt = runtime()?;
+            let infra = rt.block_on(start_infra(&scope))?;
+            let model = rt
+                .block_on(async {
+                    let mut d = vf_model::Discovery::new(
+                        &mut l.kernel,
+                        &mut l.client,
+                        &mut l.ledger,
+                        l.approver.as_mut(),
+                        l.key,
+                        &l.nonce,
+                    );
+                    d.run(&usage).await
+                })
+                .map_err(|e| Fail(format!("discovery: {e}"), 1))?;
+            let analysis = vf_model::analyze::analyze(&model, &scope);
+            io(std::fs::write(out.join("lattice.json"), serde_json::to_vec_pretty(&model).unwrap_or_default()), &out)?;
+            let mut generated = Vec::new();
+            for c in &analysis.candidates {
+                let Some((test, sub)) = vf_model::generate::generate(c, &model, &usage, &scope) else { continue };
+                let file = out.join("tests").join(format!("{}.vft.toml", test.test.id));
+                let text = toml::to_string(&test).map_err(|e| Fail(format!("{}: {e}", test.test.id), 2))?;
+                io(std::fs::write(&file, text), &file)?;
+                if let Some(s) = &sub {
+                    let f = out.join("tests").join(format!("{}.vft.toml", s.test.id));
+                    let text = toml::to_string(s).map_err(|e| Fail(format!("{}: {e}", s.test.id), 2))?;
+                    io(std::fs::write(&f, text), &f)?;
+                }
+                generated.push((test, sub));
+            }
+            let mut summary = vf_model::analyze::markdown(&model, &analysis, &scope);
+            summary.push_str(&format!(
+                "\n## Generated tests\n\n{} tests in `{}`.\n\n",
+                generated.len(),
+                out.join("tests").display()
+            ));
+            let mut findings = 0;
+            if !no_run {
+                summary.push_str("| Test | Outcome | Severity |\n|---|---|---|\n");
+                let mut runs = Vec::new();
+                rt.block_on(async {
+                    let mut exec = vf_exec::Executor::new(&mut l.kernel, &mut l.client, &mut l.ledger)
+                        .with_episodes(&mut l.episodes);
+                    if let Some(i) = &infra {
+                        exec = exec.with_infra(i);
+                    }
+                    for (n, (test, sub)) in generated.iter().enumerate() {
+                        let subs: Vec<_> = sub.iter().cloned().collect();
+                        let mut cfg = vf_exec::RunConfig {
+                            campaign_key: l.key,
+                            run_nonce: format!("{}-d{n}", l.nonce),
+                            approver: l.approver.as_mut(),
+                            lab_intent: None,
+                        };
+                        let r = exec.run(test, &subs, &mut cfg).await;
+                        runs.push(r.map(|r| (r, exec.last_ledger_range())));
+                    }
+                });
+                for ((test, sub), r) in generated.iter().zip(runs) {
+                    let (report, range) = r.map_err(|e| Fail(e.to_string(), 1))?;
+                    let s = vf_exec::suite::summarize(&report);
+                    findings += usize::from(s.outcome == "finding");
+                    summary.push_str(&format!("| `{}` | {} | {} |\n", test.test.id, s.outcome, s.detail));
+                    let subs: Vec<_> = sub.iter().cloned().collect();
+                    write_pcf(&l, test, &subs, &report, range)?;
+                }
+            }
+            io(std::fs::write(out.join("summary.md"), &summary), &out)?;
+            Ok(format!(
+                "{} cells, {} requests, {} contradictions, {} leads, {} generated tests{}\nwrote {}",
+                analysis.cells,
+                model.requests,
+                analysis.candidates.len(),
+                analysis.leads.len(),
+                generated.len(),
+                if no_run { String::new() } else { format!(", {findings} findings") },
+                out.join("summary.md").display()
+            ))
+        }
         Cmd::Exposure { targets, target, as_principal, out } => {
             let mut l = live(&target)?;
             let Some(kb) = l.kb.take() else { return Err(Fail("vf exposure needs --kb".into(), 2)) };

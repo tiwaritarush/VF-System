@@ -1,0 +1,139 @@
+# Benign usage of the twin lab: what each principal does with its own things, as a person would record it
+# through the proxy. No attacks and no knowledge of the planted bugs. `vf discover` replays it (planting a
+# canary wherever a value is "*"), then builds the Access Lattice and the Flow Graph from it.
+format = "vf.usage/1"
+
+# Tenant A: a member files an invoice, reads it through both API versions, lists invoices.
+[[action]]
+as = "A_member"
+door = "api-v1"
+method = "POST"
+path = "/invoices"
+json = { note = "*", amount = 3 }
+creates = { name = "inv_a", resource = "invoice", id = "$.id" }
+
+[[action]]
+as = "A_member"
+door = "api-v1"
+method = "GET"
+path = "/invoices/{inv_a}"
+
+[[action]]
+as = "A_member"
+door = "api-v2"
+method = "GET"
+path = "/invoices/{inv_a}"
+
+[[action]]
+as = "A_member"
+door = "api-v1"
+method = "GET"
+path = "/invoices"
+
+# The public pay portal (customers pay invoices there).
+[[action]]
+as = "anonymous"
+door = "pay-portal"
+method = "GET"
+path = "/A/invoices"
+
+# An admin sets up a project for the member, writes its internal notes, reads it, exports projects.
+[[action]]
+as = "A_admin"
+door = "api-v1"
+method = "POST"
+path = "/projects"
+json = { name = "*", members = ["A_member"] }
+creates = { name = "prj", resource = "project", id = "$.id" }
+
+[[action]]
+as = "A_admin"
+door = "api-v1"
+method = "PUT"
+path = "/projects/{prj}/notes"
+json = { internal_notes = "*" }
+
+[[action]]
+as = "A_admin"
+door = "api-v1"
+method = "GET"
+path = "/projects/{prj}"
+
+[[action]]
+as = "A_admin"
+door = "export"
+method = "GET"
+path = "/projects"
+
+# The member posts an event in its project, reads it, lists events.
+[[action]]
+as = "A_member"
+door = "api-v1"
+method = "POST"
+path = "/events"
+json = { project_id = "prj_a1", message = "*" }
+creates = { name = "evt", resource = "event", id = "$.id" }
+
+[[action]]
+as = "A_member"
+door = "api-v1"
+method = "GET"
+path = "/events/{evt}"
+
+[[action]]
+as = "A_member"
+door = "api-v1"
+method = "GET"
+path = "/events"
+
+# Tenant B does the same with its invoices.
+[[action]]
+as = "B_member"
+door = "api-v1"
+method = "POST"
+path = "/invoices"
+json = { note = "*", amount = 4 }
+creates = { name = "inv_b", resource = "invoice", id = "$.id" }
+
+[[action]]
+as = "B_member"
+door = "api-v1"
+method = "GET"
+path = "/invoices/{inv_b}"
+
+[[action]]
+as = "anonymous"
+door = "pay-portal"
+method = "GET"
+path = "/B/invoices"
+
+# Everyone cleans up after themselves (run last).
+[[action]]
+as = "A_member"
+door = "api-v1"
+method = "DELETE"
+path = "/invoices/{inv_a}"
+
+[[action]]
+as = "B_member"
+door = "api-v1"
+method = "DELETE"
+path = "/invoices/{inv_b}"
+
+[[action]]
+as = "A_admin"
+door = "api-v1"
+method = "DELETE"
+path = "/projects/{prj}"
+
+[[action]]
+as = "A_admin"
+door = "api-v2"
+method = "DELETE"
+path = "/projects/{prj}"
+
+[[action]]
+as = "A_member"
+door = "api-v1"
+method = "DELETE"
+path = "/events/{evt}"

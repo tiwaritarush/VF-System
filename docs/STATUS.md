@@ -54,6 +54,16 @@ The working checklist against [PLAN.md §8](PLAN.md). Every item is either **don
 | Version exposures listed separately, never counted as findings | done | the twin's `/static/app.js` (lodash 4.17.15 banner, `Server: Apache/2.4.49`): 3 GitHub advisories and 2 KEV-listed CVEs, in their own "unverified" section; the report still counts 11 findings |
 | MITRE CWE/CAPEC XML, FIRST EPSS, OSV.dev feed, NVD CPE | open | their hosts aren't reachable from this environment (ADR 0006) |
 
-## Phase 3 onward
+## Phase 3: Access Lattice and Flow Graph
 
-Tracked here as each phase starts. Order: 3 (Access Lattice + Flow Graph: find the lab bugs with no hand-written tests), 3b (tool fabric), 3c (recon, ranking, coverage, supervisor, readiness), 4 (intent mining), 4b (Brain v1), 4c (Method Engine), 5 (policy learning), 6 (workflow learning).
+| Item | State | Verified by |
+|---|---|---|
+| `vf-model` ([spec](specs/discovery.md)): `vf.usage/1` benign usage, canary-planting seed, read and collection cells, delete cells on sacrificial copies, flow edges, contradictions (door, list, field; delete), generated `vf.test/1` tests with ID-source sub-tests from the flow graph; `vf discover` | done | `crates/vf-model/tests/discover_twins.rs`, and the exit gate through the CLI |
+| Finds the Phase-1 bugs with no hand-written tests | done for the four that are door contradictions | vulnerable twin: H1, H2, F1, F2 found by generated tests with app-derived intent only (no lab ground truth), each with the hand-written test's CVSS vector, F2 with AC:H; H3 and F3–F6 aren't door contradictions (policy learning, UI intent and property-level experiments, later phases) |
+| 0 on fixed twins | done | fixed twin: 0 contradictions, 0 generated tests, 0 findings |
+| `canary_absent` oracle, `via` on intent doors | done | DSL static checks; used by generated delete tests |
+| Browser channel (DOM, WebSocket/SSE) canaries | next | |
+
+## Phase 3b onward
+
+Tracked here as each phase starts. Order: 3b (Access Lattice + Flow Graph: find the lab bugs with no hand-written tests), 3b (tool fabric), 3c (recon, ranking, coverage, supervisor, readiness), 4 (intent mining), 4b (Brain v1), 4c (Method Engine), 5 (policy learning), 6 (workflow learning).

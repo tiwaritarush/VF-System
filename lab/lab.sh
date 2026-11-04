@@ -166,6 +166,20 @@ cmd_exit_gate() {
   "$VF" exposure static:/app.js --scope "$DATA/scope.vulnerable.toml" --trusted "$DATA/trusted" \
     --vault "$DATA/lab.vault.toml" --kb "$DATA/kb.sqlite" --ledger "$DATA/ledgers/exposure-$ts.jsonl" \
     --episodes "$DATA/episodes.jsonl" --out "$DATA/exposure-$ts.md" | head -1 | sed 's/^/  /' || rc=1
+  # Phase 3: the same bugs with no hand-written test. vf replays benign usage, builds the Access Lattice and
+  # the Flow Graph, and writes and runs a test for every contradiction. Expected: the four bugs the lattice can
+  # see (H1, H2, F1, F2) on the vulnerable twin, nothing on the fixed one.
+  local want_vulnerable=4 want_fixed=0
+  for t in vulnerable fixed; do
+    cmd_reset >/dev/null
+    local line got want
+    line="$("$VF" discover "$SUITE/usage.toml" --scope "$DATA/scope.$t.toml" --trusted "$DATA/trusted" \
+      --vault "$DATA/lab.vault.toml" --approve lab --ledger "$DATA/ledgers/discover-$t-$ts.jsonl" \
+      --episodes "$DATA/episodes.jsonl" --kb "$DATA/kb.sqlite" --out "$DATA/discover-$t-$ts" 2>/dev/null | head -1)" || rc=1
+    got="$(sed -n 's/.* \([0-9]*\) findings$/\1/p' <<<"$line")"
+    want="want_$t"; want="${!want}"
+    if [[ "$got" == "$want" ]]; then say "discovery: $t twin: $line: PASS"; else say "discovery: $t twin: $line (expected $want findings): FAIL"; rc=1; fi
+  done
   if compgen -G "$DATA/pcf/vulnerable-$ts/*.pcf" >/dev/null; then
     "$VF" report "$DATA/pcf/vulnerable-$ts" --trusted "$DATA/trusted" --title "Twin lab exit gate $ts" \
       --include "$DATA/coverage-vulnerable-$ts.md" --include "$DATA/exposure-$ts.md" \

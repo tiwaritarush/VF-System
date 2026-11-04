@@ -1,0 +1,324 @@
+//! Generated tests: each contradiction becomes an ordinary `vf.test/1` test, plus an ID-source sub-test when
+//! the flow graph shows where the attacker can learn the object's id. They run through the same executor
+//! and gates as hand-written tests; nothing here decides a finding.
+
+use std::collections::BTreeMap;
+
+use serde_json::Value;
+use vf_core::dsl::{
+    AssetDecl, AttackerDecl, CanaryDecl, DeclaredImpact, DeclaredLevel, Expect, FiredCondition, Method, Param,
+    ParamType, Replay, Require, Step, StepRole, SubtestSection, TestFile, TestHeader, TestKind,
+};
+use vf_core::evidence::{AttackerKind, Cia, Effect, Limitation, SubTestKind};
+use vf_core::scope::ScopeFile;
+
+use crate::analyze::{Candidate, Kind};
+use crate::usage::{PLANT, UsageFile};
+use crate::{Door, Model};
+
+/// Placeholder name of the object's id in generated tests.
+const ID: &str = "obj_id";
+
+fn ident(s: &str) -> String {
+    s.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).collect()
+}
+
+fn slug(s: &str) -> String {
+    s.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect()
+}
+
+struct Builder<'a> {
+    params: BTreeMap<String, Param>,
+    principals: BTreeMap<String, String>,
+    object: &'a str,
+}
+
+impl<'a> Builder<'a> {
+    fn new(object: &'a str, c: &Candidate) -> Self {
+        let mut b = Self { params: BTreeMap::new(), principals: BTreeMap::new(), object };
+        b.principal(&c.owner, "owner");
+        b.principal(&c.attacker, "attacker");
+        b.principal(&c.negative, "negative");
+        b
+    }
+
+    fn principal(&mut self, name: &str, as_param: &str) -> String {
+        if name == "anonymous" {
+            return "anonymous".into();
+        }
+        if let Some(p) = self.principals.get(name) {
+            return format!("{{{p}}}");
+        }
+        let param =
+            if self.params.contains_key(as_param) { format!("p_{}", ident(name)) } else { as_param.to_string() };
+        self.params.insert(param.clone(), Param { ty: ParamType::Principal, value: Some(Value::String(name.into())) });
+        self.principals.insert(name.into(), param.clone());
+        format!("{{{param}}}")
+    }
+
+    fn door(&mut self, id: &str) -> String {
+        let param = format!("d_{}", ident(id));
+        self.params.insert(param.clone(), Param { ty: ParamType::Door, value: Some(Value::String(id.into())) });
+        format!("{{{param}}}")
+    }
+
+    fn path(&self, p: &str) -> String {
+        p.replace(&format!("{{{}}}", self.object), &format!("{{{ID}}}"))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn step(
+        &mut self,
+        id: &str,
+        role: StepRole,
+        who: &str,
+        door: &Door,
+        json: Option<Value>,
+        expect: Option<Expect>,
+    ) -> Step {
+        let as_principal = self.principal(who, &format!("p_{}", ident(who)));
+        let door_ref = self.door(&door.door);
+        Step {
+            id: id.into(),
+            role,
+            as_principal,
+            door: door_ref,
+            method: door.method,
+            path: self.path(&door.path),
+            query: BTreeMap::new(),
+            headers: BTreeMap::new(),
+            json,
+            write: door.method.changes_state(),
+            capture: BTreeMap::new(),
+            require: None,
+            expect,
+            sign: None,
+            rotates: None,
+            ok_if: None,
+            via: None,
+        }
+    }
+}
+
+/// The planted fields of `v` become `{canary:f_<field>}`.
+fn with_canaries(v: &Value, at: &str) -> Value {
+    match v {
+        Value::String(s) if s == PLANT => Value::String(format!("{{canary:f_{}}}", ident(at.trim_start_matches('.')))),
+        Value::Object(o) => {
+            Value::Object(o.iter().map(|(k, x)| (k.clone(), with_canaries(x, &format!("{at}.{k}")))).collect())
+        }
+        other => other.clone(),
+    }
+}
+
+/// The test (and its ID-source sub-test, if the flow graph shows one) for a candidate.
+pub fn generate(c: &Candidate, m: &Model, u: &UsageFile, scope: &ScopeFile) -> Option<(TestFile, Option<TestFile>)> {
+    let o = m.objects.get(&c.object)?;
+    let creator = &u.action[o.creator?];
+    // Generated tests stand alone: the object's creation and updates can't depend on other usage objects.
+    let actions = std::iter::once(creator).chain(o.updates.iter().map(|&i| &u.action[i]));
+    if actions.clone().any(|a| a.refs().iter().any(|r| r != &c.object)) {
+        return None;
+    }
+    let mut b = Builder::new(&c.object, c);
+    let mut steps = Vec::new();
+
+    // Setup: create the object (and plant its other fields) as in the usage, with canaries.
+    let mut create = b.step(
+        "create",
+        StepRole::Setup,
+        &creator.as_principal,
+        &Door::from(creator),
+        creator.json.as_ref().map(|j| with_canaries(j, "")),
+        None,
+    );
+    create.capture.insert(ID.into(), creator.creates.as_ref()?.id.clone());
+    steps.push(create);
+    for (n, &i) in o.updates.iter().enumerate() {
+        let a = &u.action[i];
+        steps.push(b.step(
+            &format!("update-{n}"),
+            StepRole::Setup,
+            &a.as_principal,
+            &Door::from(a),
+            a.json.as_ref().map(|j| with_canaries(j, "")),
+            None,
+        ));
+    }
+    let mut canaries = BTreeMap::new();
+    for f in o.canaries.keys() {
+        canaries.insert(
+            format!("f_{}", ident(f)),
+            CanaryDecl { owner: "{owner}".into(), field: format!("{}.{f}", o.resource), credential: false },
+        );
+    }
+    let read_door = |name: &str| {
+        u.action.iter().find(|a| a.method == Method::Get && a.refs() == [name.to_string()]).map(Door::from)
+    };
+    let (oracle_class, vuln_type, claimed, title, claim, impact);
+    match &c.kind {
+        Kind::Read { field } => {
+            let label = format!("f_{}", ident(field));
+            let expect = || Some(Expect::CanaryPresent { canary: label.clone() });
+            steps.push(b.step("owner-reads", StepRole::Baseline, &c.owner, &c.door, None, expect()));
+            steps.push(b.step("attacker-reads", StepRole::Crossing, &c.attacker, &c.door, None, expect()));
+            steps.push(b.step("negative-reads", StepRole::NegativeControl, &c.negative, &c.door, None, expect()));
+            for (n, d) in c.intent.iter().enumerate() {
+                steps.push(b.step(&format!("stricter-door-{n}"), StepRole::IntentDoor, &c.attacker, d, None, expect()));
+            }
+            // Field-level if the attacker sees the object through the stricter door, just not this field.
+            let field_level = c.intent.iter().any(|d| {
+                m.cells
+                    .iter()
+                    .any(|x| x.principal == c.attacker && x.object == c.object && x.door == *d && !x.fields.is_empty())
+            });
+            oracle_class = "canary_cross_principal";
+            vuln_type = if field_level { "broken_access_control" } else { "bola" };
+            claimed = format!("read:{}@{{owner}}", o.resource);
+            title = format!("Discovered: {} {field} readable through {}", o.resource, c.door.describe(scope));
+            let hides: Vec<String> = c.intent.iter().map(|d| d.describe(scope)).collect();
+            claim = format!(
+                "{{attacker}} reads {{owner}}'s {} {field} through {}, while {} doesn't show it to them",
+                o.resource,
+                b.path(&c.door.describe(scope)).replace(&format!("{{{ID}}}"), "{{id}}"),
+                hides.join(" and ").replace(&format!("{{{}}}", c.object), "{{id}}"),
+            );
+            impact = DeclaredImpact {
+                level: DeclaredLevel::Observed,
+                confidentiality: Effect::Low,
+                integrity: Effect::None,
+                availability: Effect::None,
+                subsequent: Cia { confidentiality: Effect::None, integrity: Effect::None, availability: Effect::None },
+            };
+        }
+        Kind::Delete => {
+            let rd = read_door(&c.object)?;
+            let f = o.canaries.keys().next()?;
+            let label = format!("f_{}", ident(f));
+            let present = Some(Expect::CanaryPresent { canary: label.clone() });
+            let gone = || Some(Expect::CanaryAbsent { canary: label.clone() });
+            steps.push(b.step("owner-sees-it", StepRole::Baseline, &c.owner, &rd, None, present));
+            let strict = &c.intent[0];
+            steps.push(b.step("attacker-tries-the-stricter-door", StepRole::Setup, &c.attacker, strict, None, None));
+            let mut check =
+                b.step("did-the-stricter-door-delete-it", StepRole::IntentDoor, &c.owner, &rd, None, gone());
+            check.via = Some(b.door(&strict.door));
+            steps.push(check);
+            steps.push(b.step("negative-deletes", StepRole::NegativeAttack, &c.negative, &c.door, None, None));
+            steps.push(b.step("still-there", StepRole::NegativeControl, &c.owner, &rd, None, gone()));
+            steps.push(b.step("attacker-deletes", StepRole::Attack, &c.attacker, &c.door, None, None));
+            steps.push(b.step("gone", StepRole::Crossing, &c.owner, &rd, None, gone()));
+            oracle_class = "state_cross_principal";
+            vuln_type = if c.attacker_kind == AttackerKind::OtherTenant { "bola" } else { "bfla" };
+            claimed = format!("write:{}@{{owner}}", o.resource);
+            title = format!("Discovered: {} deletable through {}", o.resource, c.door.describe(scope));
+            claim = format!(
+                "{{attacker}} deletes {{owner}}'s {} through {}, which {} refuses them",
+                o.resource,
+                c.door.describe(scope).replace(&format!("{{{}}}", c.object), "{{id}}"),
+                strict.describe(scope).replace(&format!("{{{}}}", c.object), "{{id}}"),
+            );
+            impact = DeclaredImpact {
+                level: DeclaredLevel::Observed,
+                confidentiality: Effect::None,
+                integrity: Effect::Low,
+                availability: Effect::Low,
+                subsequent: Cia { confidentiality: Effect::None, integrity: Effect::None, availability: Effect::None },
+            };
+        }
+    }
+    // Cleanup: the owner's own delete from the usage.
+    if let Some(del) = u.action.iter().find(|a| a.method == Method::Delete && a.refs() == [c.object.clone()]) {
+        let mut s = b.step("remove", StepRole::Cleanup, &del.as_principal, &Door::from(del), None, None);
+        s.require = Some(Require { status: vec![200, 202, 204, 404, 410] });
+        steps.push(s);
+    }
+    let kind = match c.kind {
+        Kind::Read { ref field } => format!("read-{}", slug(field)),
+        Kind::Delete => "delete".into(),
+    };
+    let id =
+        format!("disc.{}.{kind}.{}.{}", slug(&o.resource), slug(&c.door.door), slug(&format!("{:?}", c.attacker_kind)));
+    let test = TestFile {
+        format: vf_core::dsl::FORMAT.into(),
+        test: TestHeader {
+            id: id.clone(),
+            kind: TestKind::Test,
+            title,
+            oracle_class: oracle_class.into(),
+            vuln_type: vuln_type.into(),
+            claim,
+            attacker: AttackerDecl { kind: c.attacker_kind, principal: b.principal(&c.attacker, "attacker") },
+            victim: Some("{owner}".into()),
+            asset: AssetDecl { resource: o.resource.clone(), owner: "{owner}".into() },
+            control: None,
+            preconditions: None,
+            claimed,
+        },
+        params: b.params.clone(),
+        canaries,
+        step: steps,
+        impact: Some(impact),
+        replay: Replay { clean_sessions: 2, attempts: 1, timing_window_required: false },
+        subtest: None,
+        receiver: Vec::new(),
+    };
+    // The ID source: a collection that showed the attacker (or anyone) the object's id.
+    let sub = c.door.path.contains(&format!("{{{}}}", c.object)).then(|| c.id_sources.first()).flatten().map(
+        |(door, who)| {
+            let mut sb = Builder { params: BTreeMap::new(), principals: BTreeMap::new(), object: &c.object };
+            sb.params.insert("owner".into(), Param { ty: ParamType::Principal, value: None });
+            sb.params.insert("attacker".into(), Param { ty: ParamType::Principal, value: None });
+            sb.params.insert(ID.into(), Param { ty: ParamType::String, value: None });
+            let door_ref = sb.door(&door.door);
+            TestFile {
+                format: vf_core::dsl::FORMAT.into(),
+                test: TestHeader {
+                    id: format!("disc.id-source.{}.{}", slug(&o.resource), slug(&door.door)),
+                    kind: TestKind::Subtest,
+                    title: format!("{} ids are listed by {}", o.resource, door.describe(scope)),
+                    oracle_class: oracle_class.into(),
+                    vuln_type: vuln_type.into(),
+                    claim: format!("the {} id is listed by {}", o.resource, door.describe(scope)),
+                    attacker: AttackerDecl { kind: c.attacker_kind, principal: "{attacker}".into() },
+                    victim: None,
+                    asset: AssetDecl { resource: o.resource.clone(), owner: "{owner}".into() },
+                    control: None,
+                    preconditions: None,
+                    claimed: format!("read:{}@{{owner}}", o.resource),
+                },
+                params: sb.params.clone(),
+                canaries: BTreeMap::new(),
+                step: vec![Step {
+                    id: "list".into(),
+                    role: StepRole::Probe,
+                    as_principal: if who == "anonymous" { "anonymous".into() } else { "{attacker}".into() },
+                    door: door_ref,
+                    method: door.method,
+                    path: door.path.clone(),
+                    query: BTreeMap::new(),
+                    headers: BTreeMap::new(),
+                    json: None,
+                    write: false,
+                    capture: BTreeMap::new(),
+                    require: None,
+                    expect: Some(Expect::ValuePresent { value: format!("{{{ID}}}") }),
+                    sign: None,
+                    rotates: None,
+                    ok_if: None,
+                    via: None,
+                }],
+                impact: None,
+                replay: Replay { clean_sessions: 1, attempts: 1, timing_window_required: false },
+                subtest: Some(SubtestSection {
+                    limitation: Limitation::IdSourceUnknown,
+                    kind: SubTestKind::PreconditionProbe,
+                    confirmed_if: Some(FiredCondition::NotFired),
+                    lookup: None,
+                }),
+                receiver: Vec::new(),
+            }
+        },
+    );
+    Some((test, sub))
+}

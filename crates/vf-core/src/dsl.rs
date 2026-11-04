@@ -159,7 +159,7 @@ impl StepRole {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum Method {
     Get,
@@ -203,6 +203,9 @@ pub struct Step {
     pub rotates: Option<String>,
     /// On a cleanup_check step: the oracle result that means cleanup worked.
     pub ok_if: Option<FiredCondition>,
+    /// On an intent_door step: the door whose policy it checks, when it reads the result back through
+    /// another (e.g. a delete attempted through `/v2`, read back through `/v1`). Defaults to `door`.
+    pub via: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -216,6 +219,12 @@ pub struct Require {
 #[serde(tag = "oracle", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Expect {
     CanaryPresent {
+        canary: String,
+    },
+    /// The object that carried the canary is gone: a definitive answer about it (2xx, 404 or 410) that no
+    /// longer holds the canary. An error or an auth failure never counts. Only in `state_cross_principal`
+    /// tests, read back by a principal who saw the canary in the baseline.
+    CanaryAbsent {
         canary: String,
     },
     ValuePresent {
@@ -556,6 +565,14 @@ impl TestFile {
                 (Some(_), _) => is.push(at("rotates"), "only cleanup steps rotate credentials"),
                 _ => {}
             }
+            if let Some(v) = &s.via {
+                if s.role != StepRole::IntentDoor {
+                    is.push(at("via"), "only intent_door steps take via");
+                }
+                if !self.param_ref(v, ParamType::Door) {
+                    is.push(at("via"), "must be a {door} parameter");
+                }
+            }
             match (s.ok_if, s.role) {
                 (None, StepRole::CleanupCheck) => is.push(at("ok_if"), "a cleanup_check needs ok_if"),
                 (Some(_), r) if r != StepRole::CleanupCheck => {
@@ -568,9 +585,18 @@ impl TestFile {
                 (None, false) => is.push(at("expect"), format!("role {:?} requires expect", s.role)),
                 _ => {}
             }
+            if let Some(Expect::CanaryAbsent { .. }) = &s.expect {
+                if self.test.oracle_class != "state_cross_principal" {
+                    is.push(at("expect"), "canary_absent is only for state_cross_principal tests (a change read back)");
+                }
+                if s.role == StepRole::Baseline {
+                    is.push(at("expect"), "a baseline shows the object is there: canary_present, not canary_absent");
+                }
+            }
             if let Some(e) = &s.expect {
                 match e {
                     Expect::CanaryPresent { canary }
+                    | Expect::CanaryAbsent { canary }
                     | Expect::OobCallback { canary }
                     | Expect::BrowserBeacon { canary } => {
                         if !self.canaries.contains_key(canary) {

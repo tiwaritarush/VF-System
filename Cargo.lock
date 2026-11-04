@@ -2521,6 +2521,7 @@ dependencies = [
  "vf-infra",
  "vf-kb",
  "vf-ledger",
+ "vf-model",
  "vf-pcf",
  "vf-policy",
  "vf-report",
@@ -2629,6 +2630,32 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror",
+]
+
+[[package]]
+name = "vf-model"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "tokio",
+ "toml",
+ "twinlab",
+ "url",
+ "vf-core",
+ "vf-exec",
+ "vf-http",
+ "vf-infra",
+ "vf-ledger",
+ "vf-oracle",
+ "vf-policy",
+ "vf-session",
+ "vf-verify",
 ]
 
 [[package]]

@@ -81,6 +81,7 @@ Types: `principal`, `door`, `string`, `integer`. A `template` leaves `value` out
 | `sign` | `{ scheme = "hmac_sha256", key, header, prefix }` | Optional, only on a door of kind `infrastructure`: adds `header: prefix + hex(HMAC-SHA256(key, exact body bytes))`. Needs a `json` body. The header can't be `authorization`, `cookie`, `host`, `content-type` or `proxy-*` |
 | `rotates` | canary label | Only on `cleanup`: this step rotates that credential canary (§8) |
 | `ok_if` | `fired`, `not_fired` | Required on `cleanup_check`, nowhere else |
+| `via` | door | Only on `intent_door`: the door whose policy the step checks when it reads the result back through another (a delete tried through `/v2`, read back through `/v1`); the intent signal names it |
 
 **Roles** say what a step's oracle means. The oracle always measures "was the protected data or action observed"; the role decides whether firing is good or bad.
 
@@ -115,6 +116,7 @@ expect = { oracle = "exact_value", json_path = "$.role", equals = "admin" }
 | `canary_present` | The labeled canary appears anywhere in the response headers or body (case-insensitive) | 1 |
 | `value_present` | A captured value appears in the response body as a **whole token** (not inside a longer run of letters and digits: `1007` doesn't match `10070`) | 1 |
 | `exact_value` | The JSON value at `json_path` equals `equals` exactly | 1 |
+| `canary_absent` | The object that carried the canary is gone: a definitive answer about it (2xx, 404 or 410) without the canary. Only in `state_cross_principal` tests, never in a baseline; an error or auth failure never counts | 3 |
 | `record_present` | Some JSON object in the response, at any depth, has **every** field in `fields` with exactly that value (string values may hold placeholders): `{ oracle = "record_present", fields = { username = "{canary:u}", admin = true } }` | 1 |
 | `oob_callback` | vf's listener received something for **this session's token** carrying the canary: an HTTP callback, a DNS query, a mail, or a delivery to a receiver. A delivery to a verifying receiver counts only if its signature verified (one that didn't settles it as not fired). Waits up to 3 s | 2 |
 | `browser_beacon` | A real browser executed the beacon for the canary | 3 |

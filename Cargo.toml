@@ -25,6 +25,7 @@ vf-report = { path = "crates/vf-report" }
 vf-infra = { path = "crates/vf-infra" }
 vf-session = { path = "crates/vf-session" }
 vf-kb = { path = "crates/vf-kb" }
+vf-model = { path = "crates/vf-model" }
 twinlab = { path = "lab/twinlab" }
 
 serde = { version = "1.0", features = ["derive"] }

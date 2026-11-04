@@ -146,6 +146,12 @@ pub fn evaluate(expect: &Expect, resp: &Response, b: &Bindings) -> Result<Observ
             let in_headers = resp.headers.iter().any(|(_, v)| !find(v, c).is_empty());
             Ok(Observation { fired: in_headers || !body_offsets.is_empty(), body_offsets })
         }
+        Expect::CanaryAbsent { canary } => {
+            let c = b.canaries.get(canary).ok_or_else(|| OracleError::UnboundCanary(canary.clone()))?;
+            let definitive = (200..300).contains(&resp.status) || resp.status == 404 || resp.status == 410;
+            let present = !find(&resp.body, c).is_empty() || resp.headers.iter().any(|(_, v)| !find(v, c).is_empty());
+            Ok(Observation { fired: definitive && !present, body_offsets: Vec::new() })
+        }
         Expect::ValuePresent { value } => {
             let v = b.resolve(value)?;
             let body_offsets = find_token(&resp.body, &v);

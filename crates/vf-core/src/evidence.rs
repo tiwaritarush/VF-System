@@ -233,6 +233,7 @@ pub struct OracleResult {
 #[serde(rename_all = "snake_case")]
 pub enum OracleKind {
     CanaryPresent,
+    CanaryAbsent,
     ValuePresent,
     ExactValue,
     RecordPresent,
