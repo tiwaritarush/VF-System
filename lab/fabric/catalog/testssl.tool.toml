@@ -1,0 +1,39 @@
+# Tool Fabric catalog: testssl 3.2.5 (GPL-2.0-only), pinned to https://github.com/testssl/testssl.sh @ 4f17be931a9d60f3f987975aea8221f1a8eaf7aa.
+# Status: pinned and validated by `vf fabric validate`; not yet built or run in the sandbox here (building
+# third-party code is the operator's call: `vf fabric build lab/fabric/catalog/testssl.tool.toml`).
+# Every TLS connection is a CONNECT tunnel through the egress proxy (one budget unit each).
+format = "vf.tool/1"
+
+[tool]
+name = "testssl"
+version = "3.2.5"
+repo = "https://github.com/testssl/testssl.sh"
+commit = "4f17be931a9d60f3f987975aea8221f1a8eaf7aa"
+license = "GPL-2.0-only"
+class = "C2"
+image = "vf-tools/testssl:3.2.5"
+entrypoint = ["/opt/testssl/testssl.sh"]
+fixed = ["--jsonfile", "/out/testssl.json", "--quiet", "--color", "0", "--warnings", "off", "--proxy", "127.0.0.1:3128"]
+env = { HOME = "/tmp" }
+
+[[arg]]
+name = "target"
+type = "url"
+required = true
+repeat = false
+render = ["{value}"]
+
+[parser]
+format = "testssl"
+file = "/out/testssl.json"
+
+[limits]
+rate = 5
+timeout_s = 1800
+memory = "256m"
+cpus = "0.5"
+pids = 128
+max_requests = 3000
+
+[build]
+recipe = "lab/fabric/catalog/testssl.Dockerfile"

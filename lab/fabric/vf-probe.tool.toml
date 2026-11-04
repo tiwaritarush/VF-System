@@ -1,0 +1,30 @@
+# The Tool Fabric manifest for vf-probe (lab/fabric/vf-probe): a tool built from this repository, so the
+# sandbox can be proven end to end without third-party code. Build: docker build -t vf/probe:dev lab/fabric/vf-probe
+format = "vf.tool/1"
+
+[tool]
+name = "vf-probe"
+version = "0.1.0"
+repo = "vf:lab/fabric/vf-probe"
+license = "Apache-2.0"
+class = "C2"
+image = "vf/probe:dev"
+entrypoint = ["/vf-probe"]
+
+[[arg]]
+name = "target"
+type = "url"
+required = true
+repeat = true
+render = ["{value}"]
+
+[parser]
+format = "httpx"
+
+[limits]
+rate = 10
+timeout_s = 60
+memory = "64m"
+cpus = "0.5"
+pids = 64
+max_requests = 100

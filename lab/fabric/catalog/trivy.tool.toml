@@ -1,0 +1,38 @@
+# Tool Fabric catalog: trivy 0.76.1 (Apache-2.0), pinned to https://github.com/aquasecurity/trivy @ e713f67f7d54decdcd9b3132c9751833dcced698.
+# Status: pinned and validated by `vf fabric validate`; not yet built or run in the sandbox here (building
+# third-party code is the operator's call: `vf fabric build lab/fabric/catalog/trivy.tool.toml`).
+# Offline (C0) against the database snapshot baked into the image at build time.
+format = "vf.tool/1"
+
+[tool]
+name = "trivy"
+version = "0.76.1"
+repo = "https://github.com/aquasecurity/trivy"
+commit = "e713f67f7d54decdcd9b3132c9751833dcced698"
+license = "Apache-2.0"
+class = "C0"
+image = "vf-tools/trivy:0.76.1"
+entrypoint = ["/tool"]
+fixed = ["fs", "--format", "sarif", "--output", "/out/trivy.sarif", "--scanners", "vuln", "--skip-db-update", "--offline-scan", "--cache-dir", "/db", "--quiet"]
+env = { HOME = "/tmp" }
+
+[[arg]]
+name = "source"
+type = "path"
+required = true
+render = ["{value}"]
+
+[parser]
+format = "sarif"
+file = "/out/trivy.sarif"
+
+[limits]
+rate = 1
+timeout_s = 900
+memory = "1g"
+cpus = "1"
+pids = 128
+
+[build]
+recipe = "lab/fabric/catalog/trivy.Dockerfile"
+args = { PKG = "./cmd/trivy" }

@@ -128,6 +128,10 @@ enum Cmd {
     /// Knowledge base: sync sources, build a snapshot, look things up.
     #[command(subcommand)]
     Kb(KbCmd),
+    /// Tool Fabric: run a reviewed tool in a sandbox with no network but vf's scoped egress proxy. Its output
+    /// becomes leads, never findings.
+    #[command(subcommand)]
+    Fabric(FabricCmd),
     /// Version-based exposure: fetch pages through the kernel, fingerprint components, list advisories.
     /// Never findings: they're reported in their own section, labeled unverified.
     Exposure {
@@ -143,6 +147,218 @@ enum Cmd {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+}
+
+#[derive(Subcommand)]
+enum FabricCmd {
+    /// Check a tool manifest (vf.tool/1).
+    Validate { manifest: PathBuf },
+    /// Run a tool under a signed scope and print its leads.
+    Run {
+        manifest: PathBuf,
+        #[arg(long)]
+        scope: PathBuf,
+        #[arg(long)]
+        trusted: PathBuf,
+        /// A typed argument, `name=value` (repeatable; give a repeatable argument more than once).
+        #[arg(long = "arg")]
+        args: Vec<String>,
+        /// Ledger file to create (default: .vf/ledgers/fabric-<tool>-<time>.jsonl).
+        #[arg(long)]
+        ledger: Option<PathBuf>,
+        /// Add the leads to this scorecard database.
+        #[arg(long)]
+        scores: Option<PathBuf>,
+        #[arg(long, default_value = ".vf/fabric")]
+        work: PathBuf,
+        #[arg(long, default_value = vf_fabric::sandbox::RELAY_IMAGE)]
+        relay_image: String,
+        /// Print the run as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Who approved this run: required for C3 (intrusive) and C4 (high-risk) tools, and ledgered.
+        #[arg(long)]
+        approved_by: Option<String>,
+    },
+    /// Build a tool's image from its pinned source with the manifest's recipe. Prints the command; builds
+    /// only with --yes (building third-party code is the operator's decision).
+    Build {
+        manifest: PathBuf,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// The kill switch: stop a run's containers now (or every fabric container with --all).
+    Kill {
+        run: Option<String>,
+        #[arg(long)]
+        all: bool,
+    },
+    /// Per-tool, per-template scorecards, best first.
+    Scores {
+        #[arg(long, default_value = ".vf/fabric/scores.sqlite")]
+        db: PathBuf,
+    },
+    /// Record what a test with an oracle concluded about a lead.
+    Verdict {
+        lead: String,
+        #[arg(value_parser = ["confirmed", "refuted"])]
+        verdict: String,
+        #[arg(long, default_value = ".vf/fabric/scores.sqlite")]
+        db: PathBuf,
+    },
+}
+
+fn fabric(cmd: FabricCmd) -> Result<String, Fail> {
+    use vf_fabric::score::{Scorecard, Verdict};
+    let open_scores = |db: &Path| {
+        if let Some(dir) = db.parent().filter(|d| !d.as_os_str().is_empty()) {
+            io(std::fs::create_dir_all(dir), dir)?;
+        }
+        Scorecard::open(db).map_err(|e| Fail(format!("{}: {e}", db.display()), 2))
+    };
+    match cmd {
+        FabricCmd::Validate { manifest } => {
+            let m = vf_fabric::Manifest::load(&read(&manifest)?)
+                .map_err(|e| Fail(format!("{}: {e}", manifest.display()), 1))?;
+            let t = &m.tool;
+            let args: Vec<String> =
+                m.arg.iter().map(|a| format!("{}:{:?}{}", a.name, a.ty, if a.required { "!" } else { "" })).collect();
+            Ok(format!(
+                "ok: {} {} ({:?}) from {}{}\n  image {}, parser {}, args [{}]\n  limits: {} req/s, {} requests, {}s, {} memory, {} cpus",
+                t.name,
+                t.version,
+                t.class,
+                t.repo,
+                t.commit.as_deref().map(|c| format!(" @ {c}")).unwrap_or_default(),
+                t.image,
+                m.parser.format,
+                args.join(", "),
+                m.limits.rate,
+                m.limits.max_requests,
+                m.limits.timeout_s,
+                m.limits.memory,
+                m.limits.cpus
+            ))
+        }
+        FabricCmd::Run { manifest, scope, trusted, args, ledger, scores, work, relay_image, json, approved_by } => {
+            let m = vf_fabric::Manifest::load(&read(&manifest)?)
+                .map_err(|e| Fail(format!("{}: {e}", manifest.display()), 1))?;
+            let scope = signed_scope(&scope, &trusted)?;
+            let mut typed: std::collections::BTreeMap<String, Vec<serde_json::Value>> = Default::default();
+            for a in &args {
+                let (k, v) = a.split_once('=').ok_or_else(|| Fail(format!("--arg {a}: expected name=value"), 2))?;
+                let v = match v {
+                    "true" => serde_json::Value::Bool(true),
+                    "false" => serde_json::Value::Bool(false),
+                    _ => v.parse::<i64>().map(serde_json::Value::from).unwrap_or_else(|_| serde_json::Value::from(v)),
+                };
+                typed.entry(k.to_string()).or_default().push(v);
+            }
+            let argv = m.argv(&typed, &scope).map_err(|e| Fail(e, 1))?;
+            let now = chrono::Utc::now().format("%Y%m%dT%H%M%SZ");
+            let lp = ledger.unwrap_or_else(|| PathBuf::from(format!(".vf/ledgers/fabric-{}-{now}.jsonl", m.tool.name)));
+            if let Some(dir) = lp.parent().filter(|d| !d.as_os_str().is_empty()) {
+                io(std::fs::create_dir_all(dir), dir)?;
+            }
+            io(std::fs::create_dir_all(&work), &work)?;
+            let work = io(std::fs::canonicalize(&work), &work)?;
+            let l = vf_ledger::Ledger::create(&lp).map_err(|e| Fail(format!("{}: {e}", lp.display()), 2))?;
+            let mut opts = vf_fabric::Options::new(work, relay_image);
+            opts.input = m.input(&typed).map_err(|e| Fail(e, 1))?;
+            opts.approved_by = approved_by;
+            let r =
+                runtime()?.block_on(vf_fabric::run(&m, argv, scope, l, &opts)).map_err(|e| Fail(e.to_string(), 1))?;
+            let added = match &scores {
+                Some(db) => open_scores(db)?.add(&r.leads).map_err(|e| Fail(e.to_string(), 2))?,
+                None => 0,
+            };
+            if json {
+                return Ok(serde_json::to_string_pretty(&r).unwrap_or_default());
+            }
+            let mut out = format!(
+                "{} run {}: exit {:?}, {} requests through the kernel, {} refused; {} leads ({} dropped, {} unparsed)\n",
+                r.tool,
+                r.run,
+                r.exit,
+                r.allowed,
+                r.blocked,
+                r.leads.len(),
+                r.dropped,
+                r.skipped
+            );
+            for l in &r.leads {
+                out.push_str(&format!("  lead {}  {:?}  {}  {}\n", l.id, l.kind, l.target, l.summary));
+            }
+            for x in &r.refused {
+                out.push_str(&format!("  refused  {x}\n"));
+            }
+            if scores.is_some() {
+                out.push_str(&format!("  {added} new leads in the scorecard\n"));
+            }
+            out.push_str(&format!(
+                "  ledger: {}\n  leads are not findings: each needs a test with an oracle",
+                lp.display()
+            ));
+            Ok(out)
+        }
+        FabricCmd::Build { manifest, yes } => {
+            let m = vf_fabric::Manifest::load(&read(&manifest)?)
+                .map_err(|e| Fail(format!("{}: {e}", manifest.display()), 1))?;
+            let argv = vf_fabric::build_command(&m).map_err(|e| Fail(e, 1))?;
+            let shown = argv
+                .iter()
+                .map(|a| if a.contains(' ') { format!("'{a}'") } else { a.clone() })
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !yes {
+                return Ok(format!("{shown}\n(not run: pass --yes to build {} from {})", m.tool.image, m.tool.repo));
+            }
+            let st =
+                std::process::Command::new(&argv[0]).args(&argv[1..]).status().map_err(|e| Fail(e.to_string(), 2))?;
+            if !st.success() {
+                return Err(Fail(format!("docker build failed ({st})"), 1));
+            }
+            let id =
+                runtime()?.block_on(vf_fabric::sandbox::image_id(&m.tool.image)).map_err(|e| Fail(e.to_string(), 1))?;
+            Ok(format!("built {} = {id}", m.tool.image))
+        }
+        FabricCmd::Kill { run, all } => {
+            let target = match (run, all) {
+                (_, true) => "*".to_string(),
+                (Some(r), false) => r,
+                (None, false) => return Err(Fail("give a run id, or --all".into(), 2)),
+            };
+            let n = runtime()?.block_on(vf_fabric::sandbox::kill(&target));
+            Ok(format!("killed {n} container(s)"))
+        }
+        FabricCmd::Scores { db } => {
+            let rows = open_scores(&db)?.ranked().map_err(|e| Fail(e.to_string(), 2))?;
+            let mut out = format!(
+                "{:<16} {:<32} {:>6} {:>9} {:>7} {:>9}\n",
+                "tool", "template", "leads", "confirmed", "refuted", "precision"
+            );
+            for s in rows {
+                out.push_str(&format!(
+                    "{:<16} {:<32} {:>6} {:>9} {:>7} {:>9.2}\n",
+                    s.tool,
+                    s.template,
+                    s.leads,
+                    s.confirmed,
+                    s.refuted,
+                    s.precision()
+                ));
+            }
+            Ok(out.trim_end().to_string())
+        }
+        FabricCmd::Verdict { lead, verdict, db } => {
+            let v = if verdict == "confirmed" { Verdict::Confirmed } else { Verdict::Refuted };
+            if open_scores(&db)?.verdict(&lead, v).map_err(|e| Fail(e.to_string(), 2))? {
+                Ok(format!("lead {lead}: {verdict}"))
+            } else {
+                Err(Fail(format!("no lead {lead} in {}", db.display()), 1))
+            }
+        }
+    }
 }
 
 #[derive(Subcommand)]
@@ -1292,6 +1508,7 @@ fn run(cli: Cli) -> Result<String, Fail> {
         Cmd::Vault(cmd) => vault(cmd),
         Cmd::Pcf(cmd) => pcf(cmd),
         Cmd::Kb(cmd) => kb(cmd),
+        Cmd::Fabric(cmd) => fabric(cmd),
         Cmd::Discover { usage, target, out, no_run, browser } => {
             let mut l = live(&target)?;
             let scope = l.kernel.scope().clone();

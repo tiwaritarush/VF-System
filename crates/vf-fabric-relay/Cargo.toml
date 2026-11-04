@@ -1,0 +1,11 @@
+# Standalone on purpose (no workspace inheritance, no dependencies): its image builds from this directory alone,
+# offline. `docker build -t vf/fabric-relay:dev crates/vf-fabric-relay`
+[package]
+name = "vf-fabric-relay"
+description = "The only listener in a Tool Fabric sandbox: 127.0.0.1:3128 inside the tool's network namespace, relayed byte for byte to vf's egress proxy over a Unix socket."
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]

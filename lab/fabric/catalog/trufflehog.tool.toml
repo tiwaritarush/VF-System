@@ -1,0 +1,37 @@
+# Tool Fabric catalog: trufflehog 3.99.8 (AGPL-3.0-only), pinned to https://github.com/trufflesecurity/trufflehog @ ea68ca03c865c5f324e86e849ced20ed3cf9dbbb.
+# Status: pinned and validated by `vf fabric validate`; not yet built or run in the sandbox here (building
+# third-party code is the operator's call: `vf fabric build lab/fabric/catalog/trufflehog.tool.toml`).
+# Offline (C0) with verification off: verifying a credential means using it, which vf never does from a tool.
+format = "vf.tool/1"
+
+[tool]
+name = "trufflehog"
+version = "3.99.8"
+repo = "https://github.com/trufflesecurity/trufflehog"
+commit = "ea68ca03c865c5f324e86e849ced20ed3cf9dbbb"
+license = "AGPL-3.0-only"
+class = "C0"
+image = "vf-tools/trufflehog:3.99.8"
+entrypoint = ["/tool"]
+fixed = ["filesystem", "--json", "--no-verification", "--no-update"]
+env = { HOME = "/tmp" }
+
+[[arg]]
+name = "source"
+type = "path"
+required = true
+render = ["{value}"]
+
+[parser]
+format = "trufflehog"
+
+[limits]
+rate = 1
+timeout_s = 900
+memory = "1g"
+cpus = "1"
+pids = 128
+
+[build]
+recipe = "lab/fabric/catalog/go.Dockerfile"
+args = { PKG = "." }

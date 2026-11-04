@@ -1,0 +1,11 @@
+# A lab tool for the Tool Fabric, built from this repository so the sandbox can be proven end to end without
+# third-party code. Standalone (no dependencies): `docker build -t vf/probe:dev lab/fabric/vf-probe`
+[package]
+name = "vf-probe"
+description = "A tiny HTTP prober that speaks httpx's JSON Lines output, through HTTP_PROXY (or, with --direct, around it, to prove it can't)."
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]

@@ -1,0 +1,37 @@
+# Tool Fabric catalog: gitleaks 8.30.1 (MIT), pinned to https://github.com/gitleaks/gitleaks @ 83d9cd684c87d95d656c1458ef04895a7f1cbd8e.
+# Status: pinned and validated by `vf fabric validate`; not yet built or run in the sandbox here (building
+# third-party code is the operator's call: `vf fabric build lab/fabric/catalog/gitleaks.tool.toml`).
+# Offline (C0): no network; the source is mounted read-only. Secrets are redacted by gitleaks and never kept by vf.
+format = "vf.tool/1"
+
+[tool]
+name = "gitleaks"
+version = "8.30.1"
+repo = "https://github.com/gitleaks/gitleaks"
+commit = "83d9cd684c87d95d656c1458ef04895a7f1cbd8e"
+license = "MIT"
+class = "C0"
+image = "vf-tools/gitleaks:8.30.1"
+entrypoint = ["/tool"]
+fixed = ["dir", "--report-format", "json", "--report-path", "/out/gitleaks.json", "--no-banner", "--redact", "--exit-code", "0"]
+
+[[arg]]
+name = "source"
+type = "path"
+required = true
+render = ["{value}"]
+
+[parser]
+format = "gitleaks"
+file = "/out/gitleaks.json"
+
+[limits]
+rate = 1
+timeout_s = 900
+memory = "512m"
+cpus = "1"
+pids = 128
+
+[build]
+recipe = "lab/fabric/catalog/go.Dockerfile"
+args = { PKG = "." }

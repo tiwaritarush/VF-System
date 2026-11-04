@@ -43,6 +43,16 @@ pub struct ScopeFile {
     /// The app's documentation as reviewed for this campaign: what the docs say is allowed. The
     /// `documented_behavior` library sub-test looks a candidate up here (evidence spec §3).
     pub documentation: Option<Documentation>,
+    /// Public data sources that passive (C1) tools may query about this scope (certificate transparency, web
+    /// archives). Not the target: anonymous GETs only, and only for class C1 (PLAN §5b).
+    pub passive: Option<Passive>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Passive {
+    /// Base URLs, e.g. `https://crt.sh/`. A request is to a source if it's the same origin and under its path.
+    pub sources: Vec<String>,
 }
 
 /// Documentation the operator (or, from Phase 4, intent mining) reviewed, and the behaviors it allows.
@@ -445,6 +455,21 @@ impl ScopeFile {
             }
     }
 
+    /// The declared passive source `url` is under, if any (same origin, under its path).
+    pub fn passive_source(&self, url: &Url) -> Option<&str> {
+        self.passive.as_ref()?.sources.iter().map(String::as_str).find(|s| {
+            Url::parse(s).is_ok_and(|base| {
+                url.scheme() == base.scheme()
+                    && url.host_str().map(str::to_ascii_lowercase) == base.host_str().map(str::to_ascii_lowercase)
+                    && url.port_or_known_default() == base.port_or_known_default()
+                    && {
+                        let prefix = base.path().trim_end_matches('/');
+                        url.path() == prefix || url.path().starts_with(&format!("{prefix}/"))
+                    }
+            })
+        })
+    }
+
     pub fn is_in_scope(&self, url: &Url) -> bool {
         self.scope.in_rules.iter().any(|r| r.matches(url)) && !self.scope.out.iter().any(|r| r.matches(url))
     }
@@ -464,6 +489,7 @@ impl ScopeFile {
         self.validate_infrastructure(&mut is);
         self.validate_logins(&mut is);
         self.validate_documentation(&mut is);
+        self.validate_passive(&mut is);
         is.into_result()
     }
 
@@ -740,6 +766,36 @@ impl ScopeFile {
                 }
                 (Some(_), AuthKind::Bearer | AuthKind::Cookie) => {}
                 (Some(_), _) => is.push(at, "a login session is a bearer token or a cookie"),
+            }
+        }
+    }
+
+    fn validate_passive(&self, is: &mut Issues) {
+        let Some(p) = &self.passive else { return };
+        if p.sources.is_empty() {
+            is.push("passive.sources", "list at least one source, or leave out [passive]");
+        }
+        for (n, src) in p.sources.iter().enumerate() {
+            let path = format!("passive.sources[{n}]");
+            match Url::parse(src) {
+                Err(e) => is.push(&path, format!("invalid URL: {e}")),
+                Ok(u) => {
+                    if u.query().is_some()
+                        || u.fragment().is_some()
+                        || !u.username().is_empty()
+                        || u.password().is_some()
+                    {
+                        is.push(&path, "no query, fragment or userinfo");
+                    }
+                    let tls =
+                        u.scheme() == "https" || (self.scope.environment == Environment::Lab && u.scheme() == "http");
+                    if !tls {
+                        is.push(&path, "must be https (http only in a lab scope)");
+                    }
+                    if self.is_in_scope(&u) || self.is_infrastructure(&u) {
+                        is.push(&path, "is the target or vf's own listener, not a passive source");
+                    }
+                }
             }
         }
     }

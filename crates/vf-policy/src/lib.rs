@@ -45,6 +45,8 @@ pub enum Denied {
     CredentialHeader(String),
     #[error("login {0}")]
     LoginMismatch(String),
+    #[error("a passive source takes anonymous GET/HEAD from a C1 tool only ({0})")]
+    Passive(String),
 }
 
 /// What an engine wants to send. Becomes an [`ArmedRequest`] only through [`Kernel::authorize`].
@@ -237,7 +239,19 @@ impl Kernel {
         // vf's own listener isn't the target: the target's scope rules don't apply, but it's declared in the
         // same signed scope, and nothing else outside the target's scope is reachable.
         let infrastructure = self.scope.is_infrastructure(&intent.url);
-        if !infrastructure && !self.scope.is_in_scope(&intent.url) {
+        // A declared public data source (certificate transparency, archives) is reachable for passive tools only,
+        // read-only and anonymous. It isn't the target either.
+        let passive =
+            !infrastructure && !self.scope.is_in_scope(&intent.url) && self.scope.passive_source(&intent.url).is_some();
+        if passive
+            && (intent.class != CapabilityClass::C1
+                || intent.principal != "anonymous"
+                || intent.write
+                || !matches!(intent.method, Method::Get | Method::Head))
+        {
+            return Err(Denied::Passive(intent.url.to_string()));
+        }
+        if !infrastructure && !passive && !self.scope.is_in_scope(&intent.url) {
             return Err(Denied::OutOfScope(intent.url.to_string()));
         }
         if !self.scope.policy.allow_classes.contains(&intent.class) || intent.class == CapabilityClass::C5 {
@@ -338,6 +352,51 @@ mod tests {
 
     fn get(url: &str) -> RequestIntent {
         RequestIntent::new(Method::Get, Url::parse(url).unwrap(), "B_member", CapabilityClass::C2)
+    }
+
+    #[test]
+    fn a_passive_source_takes_anonymous_reads_from_passive_tools_only() {
+        let passive = "\n[passive]\nsources = [\"https://crt.sh/\", \"https://web.archive.org/cdx/\"]\n";
+        let mut scope = SCOPE
+            .replace("allow_classes = [\"C0\", \"C1\", \"C2\"]", "allow_classes = [\"C0\", \"C1\", \"C2\", \"C3\"]");
+        scope.push_str(passive);
+        let mut k = Kernel::new(ScopeFile::load(&scope).unwrap());
+        let now: DateTime<Utc> = "2026-11-04T12:00:00Z".parse().unwrap();
+        k.arm(now, 2).unwrap();
+        let intent = |m: Method, url: &str, who: &str, c: CapabilityClass| {
+            RequestIntent::new(m, Url::parse(url).unwrap(), who, c)
+        };
+        let c1 = CapabilityClass::C1;
+        assert!(
+            k.authorize(
+                intent(Method::Get, "https://crt.sh/?q=%25.example.com&output=json", "anonymous", c1),
+                now,
+                None
+            )
+            .is_ok()
+        );
+        assert!(
+            k.authorize(intent(Method::Get, "https://web.archive.org/cdx/search?url=x", "anonymous", c1), now, None)
+                .is_ok()
+        );
+        let denied = [
+            intent(Method::Get, "https://web.archive.org/web/2020/x", "anonymous", c1), // not under the source's path
+            intent(Method::Get, "https://example.org/", "anonymous", c1),               // not a source
+        ];
+        for d in denied {
+            assert!(matches!(k.authorize(d, now, None), Err(Denied::OutOfScope(_))));
+        }
+        let misuse = [
+            intent(Method::Get, "https://crt.sh/", "anonymous", CapabilityClass::C2), // an active tool
+            intent(Method::Get, "https://crt.sh/", "B_member", c1),                   // with someone's identity
+            intent(Method::Post, "https://crt.sh/", "anonymous", c1),                 // a write
+        ];
+        for d in misuse {
+            assert!(matches!(k.authorize(d, now, None), Err(Denied::Passive(_))));
+        }
+        // A passive source can't be the target or vf's own listener.
+        let bad = format!("{SCOPE}\n[passive]\nsources = [\"http://127.0.0.1:8081/\"]\n");
+        assert!(ScopeFile::load(&bad).is_err());
     }
 
     #[test]

@@ -1,0 +1,51 @@
+# Tool Fabric catalog: gau 2.2.4 (MIT), pinned to https://github.com/lc/gau @ 5d4e1270e632732756fe98717520c43c86e8bd18.
+# Status: pinned and validated by `vf fabric validate`; not yet built or run in the sandbox here (building
+# third-party code is the operator's call: `vf fabric build lab/fabric/catalog/gau.tool.toml`).
+# Passive (C1): only the [passive] sources in the signed scope (https://web.archive.org/, https://index.commoncrawl.org/).
+# Archived URLs outside the target's scope are dropped, not reported.
+format = "vf.tool/1"
+
+[tool]
+name = "gau"
+version = "2.2.4"
+repo = "https://github.com/lc/gau"
+commit = "5d4e1270e632732756fe98717520c43c86e8bd18"
+license = "MIT"
+class = "C1"
+image = "vf-tools/gau:2.2.4"
+entrypoint = ["/tool"]
+fixed = ["--json", "--proxy", "http://127.0.0.1:3128", "--threads", "1"]
+env = { HOME = "/tmp" }
+
+[[arg]]
+name = "domain"
+type = "domain"
+required = true
+render = ["{value}"]
+
+[[arg]]
+name = "providers"
+type = "enum"
+required = true
+values = ["wayback", "wayback,commoncrawl"]
+render = ["--providers", "{value}"]
+
+[[arg]]
+name = "subs"
+type = "bool"
+render = ["--subs"]
+
+[parser]
+format = "urls"
+
+[limits]
+rate = 5
+timeout_s = 900
+memory = "256m"
+cpus = "0.5"
+pids = 128
+max_requests = 500
+
+[build]
+recipe = "lab/fabric/catalog/go.Dockerfile"
+args = { PKG = "./cmd/gau" }

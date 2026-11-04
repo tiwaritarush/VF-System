@@ -1,0 +1,60 @@
+# Tool Fabric catalog: nuclei 3.11.1 (MIT), pinned to https://github.com/projectdiscovery/nuclei @ a8c88feb4a1c8e961b7902534ce3af97e9d524a4.
+# Status: pinned and validated by `vf fabric validate`; not yet built or run in the sandbox here (building
+# third-party code is the operator's call: `vf fabric build lab/fabric/catalog/nuclei.tool.toml`).
+# Safe templates only: intrusive, DoS, fuzzing, brute-force and out-of-band templates are excluded (C2). Every
+# match is a lead scored per template; a template that's never confirmed ranks itself down.
+format = "vf.tool/1"
+
+[tool]
+name = "nuclei"
+version = "3.11.1"
+repo = "https://github.com/projectdiscovery/nuclei"
+commit = "a8c88feb4a1c8e961b7902534ce3af97e9d524a4"
+license = "MIT"
+class = "C2"
+image = "vf-tools/nuclei:3.11.1"
+entrypoint = ["/tool"]
+fixed = ["-jsonl", "-silent", "-no-color", "-disable-update-check", "-no-interactsh", "-proxy", "http://127.0.0.1:3128", "-t", "/nuclei-templates/http", "-exclude-tags", "intrusive,dos,fuzz,bruteforce,oast", "-exclude-type", "dns,network,headless,code,javascript,file"]
+env = { HOME = "/tmp" }
+
+[[arg]]
+name = "target"
+type = "url"
+required = true
+repeat = true
+render = ["-u", "{value}"]
+
+[[arg]]
+name = "severity"
+type = "enum"
+required = false
+values = ["info,low,medium,high,critical", "low,medium,high,critical", "medium,high,critical"]
+render = ["-severity", "{value}"]
+
+[[arg]]
+name = "rate"
+type = "int"
+min = 1
+max = 20
+render = ["-rate-limit", "{value}"]
+
+[parser]
+format = "nuclei"
+
+[limits]
+rate = 5
+timeout_s = 900
+memory = "256m"
+cpus = "0.5"
+pids = 128
+max_requests = 20000
+
+[build]
+recipe = "lab/fabric/catalog/nuclei.Dockerfile"
+args = { PKG = "./cmd/nuclei", TEMPLATES_COMMIT = "79fb682760ab3d5b0e22afbb44709353cbebf023" }
+
+[[build.input]]
+name = "nuclei-templates"
+repo = "https://github.com/projectdiscovery/nuclei-templates"
+commit = "79fb682760ab3d5b0e22afbb44709353cbebf023"
+license = "MIT"

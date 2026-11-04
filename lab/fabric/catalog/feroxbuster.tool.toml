@@ -1,0 +1,65 @@
+# Tool Fabric catalog: feroxbuster 2.13.1 (MIT), pinned to https://github.com/epi052/feroxbuster @ aa8e1335801e91d98ce0d4fd148c2159a667a83b.
+# Status: pinned and validated by `vf fabric validate`; not yet built or run in the sandbox here (building
+# third-party code is the operator's call: `vf fabric build lab/fabric/catalog/feroxbuster.tool.toml`).
+format = "vf.tool/1"
+
+[tool]
+name = "feroxbuster"
+version = "2.13.1"
+repo = "https://github.com/epi052/feroxbuster"
+commit = "aa8e1335801e91d98ce0d4fd148c2159a667a83b"
+license = "MIT"
+class = "C2"
+image = "vf-tools/feroxbuster:2.13.1"
+entrypoint = ["/tool"]
+fixed = ["--json", "--output", "/out/ferox.json", "--silent", "--no-state", "--proxy", "http://127.0.0.1:3128"]
+
+[[arg]]
+name = "url"
+type = "url"
+required = true
+repeat = false
+render = ["--url", "{value}"]
+
+[[arg]]
+name = "wordlist"
+type = "enum"
+required = true
+values = ["/wordlists/common.txt", "/wordlists/raft-small-directories.txt"]
+render = ["--wordlist", "{value}"]
+
+[[arg]]
+name = "depth"
+type = "int"
+min = 1
+max = 4
+render = ["--depth", "{value}"]
+
+[[arg]]
+name = "rate"
+type = "int"
+min = 1
+max = 50
+render = ["--rate-limit", "{value}"]
+
+[parser]
+format = "feroxbuster"
+file = "/out/ferox.json"
+
+[limits]
+rate = 5
+timeout_s = 900
+memory = "256m"
+cpus = "0.5"
+pids = 128
+max_requests = 25000
+
+[build]
+recipe = "lab/fabric/catalog/rust.Dockerfile"
+args = { BIN = "feroxbuster" }
+
+[[build.input]]
+name = "seclists"
+repo = "https://github.com/danielmiessler/SecLists"
+commit = "145f1f45ba7bc5fd6b3966d3a79bf95654deb20e"
+license = "MIT"

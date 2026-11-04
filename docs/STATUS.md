@@ -65,6 +65,19 @@ The working checklist against [PLAN.md §8](PLAN.md). Every item is either **don
 | Browser channel: headless Chromium through vf's proxy in automated, read-only, credential-free mode; DOM and SSE canaries (`vf-browser`, `vf discover --browser`) | done | `crates/vf-model/tests/discover_twins.rs`: on the vulnerable twin, tenant A's invoice canary in B_member's rendered DOM and event stream, and B1 found from the stream the page opened (5 findings); on the fixed twin, no cross-tenant sightings and 0 findings. The exit gate runs it through the CLI; the browser's own ledger verifies and holds no credential |
 | WebSocket frames | open | the proxy relays buffered HTTP; WebSocket upgrades (and long-lived streams) need a streaming relay |
 
-## Phase 3b onward
+## Phase 3b: Tool Fabric
 
-Tracked here as each phase starts. Order: 3b (Access Lattice + Flow Graph: find the lab bugs with no hand-written tests), 3b (tool fabric), 3c (recon, ranking, coverage, supervisor, readiness), 4 (intent mining), 4b (Brain v1), 4c (Method Engine), 5 (policy learning), 6 (workflow learning).
+| Item | State | Verified by |
+|---|---|---|
+| `vf-fabric` ([spec](specs/tool-fabric.md), [ADR 0007](adr/0007-tool-fabric-sandbox.md)): `vf.tool/1` manifests with typed arguments (url and domain checked against the signed scope, text that can't smuggle a flag, a read-only input directory for C0), pinned source, license, class, limits and a build recipe; `vf fabric validate/run/build/kill/scores/verdict` | done | `crates/vf-fabric/src/manifest.rs` tests; every catalog manifest in `tests/catalog.rs` and in CI |
+| Sandbox: no network but a loopback relay into vf's egress proxy over a Unix socket; read-only, unprivileged, capability-free, resource-limited containers; hard timeout; kill switch; C0 tools with no network at all | done | `tests/sandbox.rs` (Docker, CI `lab` job): a tool that ignores the proxy can't reach the internet, the host's Docker bridge or a server on `0.0.0.0`; a hung tool is killed and nothing is left running; a C0 tool can't write its input or reach anything |
+| Scoped egress proxy: kernel-armed `GET`/`HEAD` as `anonymous` with the tool's credentials stripped, `CONNECT` after the resolved-address check, per-run budget and pacing, every request and refusal in the ledger; C1 tools reach only the scope's declared `[passive]` sources | done | `tests/egress.rs` (no Docker): writes, out-of-scope hosts, the scope's exclusions, out-of-scope tunnels and origin-form requests refused; a `Bearer` token the tool sends never reaches the twin; the budget holds; the ledger verifies |
+| **Exit check: a tool given an out-of-scope target is blocked by the egress proxy; every tool's output becomes leads only; per-template scoring live** | done | `tests/sandbox.rs`: the out-of-scope URLs a wandering tool requests are refused, the outside server gets 0 connections, and no lead is made from a refusal; parsers produce `Lead`, which has no path to `Finding`; scorecards rank templates by confirmed vs refuted (`score.rs`), and the CLI run updates them live against the running twin |
+| Parsers: httpx, ffuf, feroxbuster, katana, nuclei, x8, testssl.sh, subfinder, URL lists (gau), gitleaks, trufflehog, SARIF (trivy, grype, osv-scanner) | done | `parse.rs` fixtures in each tool's documented output format; target text sanitized and provenance-tagged; secrets kept by location only |
+| C3/C4: a named person's approval for every run; C4 also needs the scope's `allow_high_risk` | done | `tests/sandbox.rs` |
+| Catalog: 14 third-party tools pinned (release tag commit, license from that commit, recipes; SecLists and nuclei-templates pinned, wordlists by SHA-256) | pinned, **not built** | building and running third-party code in this environment needs the operator's permission; `vf fabric build <manifest> --yes` builds one. Until a tool has run against the twin lab, its flags are unverified (a wrong flag can fail a run, not widen it) |
+| DNS egress, SOCKS, per-run principal tokens, SBOM/scan/signature checks and golden-test quarantine for tool images | open | spec "Not yet" |
+
+## Phase 3c onward
+
+Tracked here as each phase starts. Order: 3c (recon, ranking, coverage, supervisor, readiness), 4 (intent mining), 4b (Brain v1), 4c (Method Engine), 5 (policy learning), 6 (workflow learning).

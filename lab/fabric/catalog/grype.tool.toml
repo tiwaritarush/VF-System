@@ -1,0 +1,38 @@
+# Tool Fabric catalog: grype 0.121.1 (Apache-2.0), pinned to https://github.com/anchore/grype @ b99e19b96962b1190ad1bd5685acc74f420c1014.
+# Status: pinned and validated by `vf fabric validate`; not yet built or run in the sandbox here (building
+# third-party code is the operator's call: `vf fabric build lab/fabric/catalog/grype.tool.toml`).
+# Offline (C0) against the database snapshot baked into the image at build time.
+format = "vf.tool/1"
+
+[tool]
+name = "grype"
+version = "0.121.1"
+repo = "https://github.com/anchore/grype"
+commit = "b99e19b96962b1190ad1bd5685acc74f420c1014"
+license = "Apache-2.0"
+class = "C0"
+image = "vf-tools/grype:0.121.1"
+entrypoint = ["/tool"]
+fixed = ["-o", "sarif", "--file", "/out/grype.sarif"]
+env = { HOME = "/tmp", GRYPE_DB_AUTO_UPDATE = "false", GRYPE_DB_CACHE_DIR = "/db", GRYPE_CHECK_FOR_APP_UPDATE = "false", GRYPE_DB_VALIDATE_AGE = "false" }
+
+[[arg]]
+name = "source"
+type = "path"
+required = true
+render = ["dir:{value}"]
+
+[parser]
+format = "sarif"
+file = "/out/grype.sarif"
+
+[limits]
+rate = 1
+timeout_s = 900
+memory = "1g"
+cpus = "1"
+pids = 128
+
+[build]
+recipe = "lab/fabric/catalog/grype.Dockerfile"
+args = { PKG = "./cmd/grype" }

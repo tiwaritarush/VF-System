@@ -44,6 +44,8 @@ Credentials can live in the **OS keychain** (`vf vault put | import | check | rm
 
 **It finds bugs nobody wrote a test for.** `vf discover` replays a file of benign usage (each principal doing ordinary things with its own data) with canaries planted in its fields, then tests every principal against every door to every object (the Access Lattice), traces where each canary resurfaces (the Flow Graph), and writes a test for every place the app contradicts itself: one door allows what another denies. On the twin lab it finds four of the planted bugs this way (a cross-tenant invoice read, internal notes through the export, an event read by id, a project delete through v1), with the stricter door as app-derived intent and no lab ground truth; on the fixed twin, nothing. With `--browser` it also renders pages in headless Chromium as every principal (the browser holds no credential; every request goes through vf's proxy and kernel) and finds a fifth: another tenant's invoice in the activity page's DOM, carried by its event stream.
 
+**Tools are sensors, not authorities.** The Tool Fabric runs a reviewed tool (`vf.tool/1`: pinned commit, license, capability class, typed arguments, limits) in a container with no network at all except a loopback relay into vf's egress proxy, where the kernel arms every request: in scope, read-only, anonymous, budgeted, ledgered. A tool that ignores its proxy settings reaches nothing, not even the host. Its output becomes leads, never findings, scored per tool and per template by what tests with oracles later concluded ([spec](docs/specs/tool-fabric.md)). Fourteen tools (httpx, katana, ffuf, feroxbuster, nuclei, x8, testssl.sh, subfinder, gau, gitleaks, trufflehog, trivy, grype, osv-scanner) are pinned in the catalog. The sandbox is proven end to end with a probe built from this repository; the catalog tools haven't been built or run here yet.
+
 **On a third-party app too:** [VAmPI](lab/thirdparty/vampi/README.md), a vulnerable API someone else wrote, has a `vulnerable=1/0` switch, so it's a twin pair vf didn't design. Its vulnerable instance gives exactly its three documented bugs as findings (BOLA at AC:L, admin registration at PR:N, another user's password at VC:H/VI:H); its fixed instance gives 0.
 
 **Phase 2's exit checks hold on the twin lab:** a second party reproduces every finding with their own accounts (11/11, 0/11 on the fixed twin); an excluded type is never reported (T4); severity never exceeds evidence (impact must be exercised to count, sub-tests that didn't run only ever lower it); every report opens with claim, principal, caveat and decision.
@@ -61,7 +63,7 @@ crates/
   vf-ledger   append-only hash-chained JSONL ledger
   vf-http     the only HTTP client: ArmedRequest only, vault credentials, checked DNS, no redirects
   vf-exec     runs a DSL test: sessions, canaries, oracles, sub-tests, EvidenceSet, gates, ledger
-  vf-cli      the `vf` binary: validate, gates, run, suite, bus, campaign, vault, pcf, replay, report, episodes, scope, ledger
+  vf-cli      the `vf` binary: validate, gates, run, suite, discover, bus, campaign, vault, pcf, replay, report, kb, exposure, fabric, episodes, scope, ledger
   vf-bus      Traffic Bus: history (SQLite), HAR import with attribution, replay/strip_auth/mutate
   vf-brain    episode log (what the Brain learns from)
   vf-campaign durable job queue: campaigns survive restarts
@@ -72,8 +74,11 @@ crates/
   vf-kb       knowledge base: snapshots, classification, WSTG coverage, version exposure
   vf-model    Access Lattice + Canary Flow Graph: discovery from benign usage, generated tests
   vf-browser  headless Chromium through vf's proxy, for the browser channel
+  vf-fabric   Tool Fabric: manifests, typed args, no-network sandbox, scoped egress proxy, leads, scorecards
+  vf-fabric-relay  the sandbox's only listener: loopback → Unix socket → vf's egress proxy
 lab/
   twinlab     twin app: --variant vulnerable | fixed; vf-tests/ is the exit-gate suite
+  fabric      vf-probe (a tool built here, to prove the sandbox) and the pinned tool catalog
   lab.sh      one-command lab, prepare (signed scopes + vault), exit-gate
 docs/         plan, flowcharts, specs, ADRs
 ```

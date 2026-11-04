@@ -31,6 +31,7 @@ jobs:
           grep -q '"outcome": "finding"' <<<"$out"
           out=$(cargo run -q -p vf-cli -- gates $E/evidence.magic-link-race.json --scope $E/scope.lab.toml)
           grep -q '"outcome": "void"' <<<"$out"
+          for m in lab/fabric/*.tool.toml lab/fabric/catalog/*.tool.toml; do cargo run -q -p vf-cli -- fabric validate "$m"; done
 
   lab:
     runs-on: ubuntu-24.04
@@ -50,6 +51,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Phase 1 exit gate (vf suite against both running twins)
         run: ./lab/lab.sh exit-gate
+      - name: Tool Fabric sandbox (a tool with no network but vf's scoped egress proxy)
+        run: |
+          docker build -q -t vf/fabric-relay:dev crates/vf-fabric-relay
+          docker build -q -t vf/probe:dev lab/fabric/vf-probe
+          VF_FABRIC_DOCKER=1 cargo test -p vf-fabric --test sandbox
       - if: always()
         run: ./lab/lab.sh down
 

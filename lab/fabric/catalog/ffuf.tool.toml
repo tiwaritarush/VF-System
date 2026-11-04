@@ -1,0 +1,66 @@
+# Tool Fabric catalog: ffuf 2.3.0 (MIT), pinned to https://github.com/ffuf/ffuf @ 256c1b02499f5f8672af965d4ad7a321d606bc65.
+# Status: pinned and validated by `vf fabric validate`; not yet built or run in the sandbox here (building
+# third-party code is the operator's call: `vf fabric build lab/fabric/catalog/ffuf.tool.toml`).
+# The url must contain FUZZ (in the path or query: the host is fixed by the scope check).
+format = "vf.tool/1"
+
+[tool]
+name = "ffuf"
+version = "2.3.0"
+repo = "https://github.com/ffuf/ffuf"
+commit = "256c1b02499f5f8672af965d4ad7a321d606bc65"
+license = "MIT"
+class = "C2"
+image = "vf-tools/ffuf:2.3.0"
+entrypoint = ["/tool"]
+fixed = ["-of", "json", "-o", "/out/ffuf.json", "-s", "-noninteractive", "-x", "http://127.0.0.1:3128"]
+
+[[arg]]
+name = "url"
+type = "url"
+required = true
+repeat = false
+render = ["-u", "{value}"]
+
+[[arg]]
+name = "wordlist"
+type = "enum"
+required = true
+values = ["/wordlists/common.txt", "/wordlists/raft-small-directories.txt"]
+render = ["-w", "{value}"]
+
+[[arg]]
+name = "rate"
+type = "int"
+min = 1
+max = 50
+render = ["-rate", "{value}"]
+
+[[arg]]
+name = "match"
+type = "enum"
+required = false
+values = ["all", "200,204,301,302,307,401,403,405"]
+render = ["-mc", "{value}"]
+
+[parser]
+format = "ffuf"
+file = "/out/ffuf.json"
+
+[limits]
+rate = 5
+timeout_s = 900
+memory = "256m"
+cpus = "0.5"
+pids = 128
+max_requests = 25000
+
+[build]
+recipe = "lab/fabric/catalog/go-wordlists.Dockerfile"
+args = { PKG = "." }
+
+[[build.input]]
+name = "seclists"
+repo = "https://github.com/danielmiessler/SecLists"
+commit = "145f1f45ba7bc5fd6b3966d3a79bf95654deb20e"
+license = "MIT"

@@ -149,6 +149,19 @@ allows = { attacker_role = "member", claimed = "read:settings@*" }
 | `statement.allows.attacker_role` | A role from `[roles]`, or `"*"` for any signed-in principal |
 | `statement.allows.claimed` | `read:<resource>@*`, `write:<resource>@*` or `account:*` |
 
+### `[passive]`
+
+Public data sources that passive (C1) tools may query about this scope: certificate transparency, web archives ([Tool Fabric](tool-fabric.md)). They aren't the target: the kernel lets a request through to one only if it comes from a C1 tool, as `anonymous`, with `GET` or `HEAD`, and is the same origin as a source and under its path. Everything else to them is denied.
+
+```toml
+[passive]
+sources = ["https://crt.sh/", "https://web.archive.org/"]
+```
+
+| Field | Rule |
+|---|---|
+| `sources` | At least one; `https` (`http` only in a lab scope); no query, fragment or userinfo; not in the target's scope and not vf's own listener |
+
 ### `[[account]]`
 
 | Field | Type | Rule |

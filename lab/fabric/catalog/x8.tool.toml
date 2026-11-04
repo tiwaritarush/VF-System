@@ -1,0 +1,45 @@
+# Tool Fabric catalog: x8 4.3.0 (GPL-3.0-only), pinned to https://github.com/Sh1Yo/x8 @ ab1ba6cd6b32fb7772f6d186facb00decb94d61c.
+# Status: pinned and validated by `vf fabric validate`; not yet built or run in the sandbox here (building
+# third-party code is the operator's call: `vf fabric build lab/fabric/catalog/x8.tool.toml`).
+# GET only: the egress proxy refuses every other method from a C2 tool.
+format = "vf.tool/1"
+
+[tool]
+name = "x8"
+version = "4.3.0"
+repo = "https://github.com/Sh1Yo/x8"
+commit = "ab1ba6cd6b32fb7772f6d186facb00decb94d61c"
+license = "GPL-3.0-only"
+class = "C2"
+image = "vf-tools/x8:4.3.0"
+entrypoint = ["/tool"]
+fixed = ["-O", "json", "-o", "/out/x8.json", "-x", "http://127.0.0.1:3128", "-w", "/wordlists/burp-parameter-names.txt"]
+
+[[arg]]
+name = "target"
+type = "url"
+required = true
+repeat = false
+render = ["-u", "{value}"]
+
+[parser]
+format = "x8"
+file = "/out/x8.json"
+
+[limits]
+rate = 5
+timeout_s = 900
+memory = "256m"
+cpus = "0.5"
+pids = 128
+max_requests = 20000
+
+[build]
+recipe = "lab/fabric/catalog/rust.Dockerfile"
+args = { BIN = "x8" }
+
+[[build.input]]
+name = "seclists"
+repo = "https://github.com/danielmiessler/SecLists"
+commit = "145f1f45ba7bc5fd6b3966d3a79bf95654deb20e"
+license = "MIT"
