@@ -24,6 +24,10 @@ pub struct Case {
     pub test: String,
     #[serde(default)]
     pub subtests: Vec<String>,
+    /// Ground-truth key to compare with on the vulnerable twin (default `vulnerable`).
+    pub expect_vulnerable: Option<String>,
+    /// Ground-truth key to compare with on the fixed twin (default `fixed`).
+    pub expect_fixed: Option<String>,
 }
 
 /// Ground truth: per scenario, whether it's intended and the expected outcome on each twin.
@@ -177,9 +181,14 @@ pub async fn run_suite(
         };
         let report = exec.run(&test, &subs, &mut cfg).await?;
         let summary = summarize(&report);
-        let mismatches = match gt.expected(&case.scenario, twin) {
+        let key = match twin {
+            "vulnerable" => case.expect_vulnerable.as_deref().unwrap_or("vulnerable"),
+            "fixed" => case.expect_fixed.as_deref().unwrap_or("fixed"),
+            other => other,
+        };
+        let mismatches = match gt.expected(&case.scenario, key) {
             Some(exp) => compare(exp, &summary),
-            None => vec![format!("no ground truth for {} on the {twin} twin", case.scenario)],
+            None => vec![format!("no ground truth \"{key}\" for {}", case.scenario)],
         };
         results.push(CaseResult { scenario: case.scenario.clone(), summary, mismatches });
     }

@@ -134,7 +134,7 @@ cmd_prepare() {
   {
     echo 'format = "vf.vault/1"'
     for id in twinlab-vuln twinlab-fixed; do
-      for p in A_owner A_admin A_member A_member2 B_owner B_member C_owner; do
+      for p in A_owner A_admin A_member A_member2 B_owner B_member C_owner C_member; do
         printf '[credential."vf://%s/%s"]\nbearer = "lab-%s"\n' "$id" "$p" "$p"
       done
       printf '[credential."vf://%s/A_key_by_owner"]\nbearer = "vfk_seed_a_owner_minted_member"\n' "$id"

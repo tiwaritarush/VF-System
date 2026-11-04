@@ -73,7 +73,7 @@ async fn run(variant: twinlab::Variant) -> Vec<CaseResult> {
 #[tokio::test]
 async fn vulnerable_twin_matches_ground_truth() {
     let r = run(twinlab::Variant::Vulnerable).await;
-    assert_eq!(r.iter().filter(|c| c.summary.outcome == "finding").count(), 9, "every planted bug is found");
+    assert_eq!(r.iter().filter(|c| c.summary.outcome == "finding").count(), 10, "every planted bug is found");
     assert!(r.iter().all(|c| c.mismatches.is_empty()), "vulnerable twin disagrees with ground truth:\n{}", render(&r));
 }
 

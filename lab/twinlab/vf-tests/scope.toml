@@ -96,6 +96,14 @@ attacker_roles = ["victim"]
 auth = { kind = "bearer", vault_ref = "vf://twinlab-vuln/C_owner" }
 lineage = { created_by = "self_signup", authority = "owner" }
 
+[[principal]]
+name = "C_member"
+tenant = "C"
+role = "member"
+attacker_roles = ["low_privilege_member"]
+auth = { kind = "bearer", vault_ref = "vf://twinlab-vuln/C_member" }
+lineage = { created_by = "self_signup", authority = "member" }
+
 # A member-level API key minted by A_owner (seeded in the twin as key_seed_a).
 [[principal]]
 name = "A_key_by_owner"

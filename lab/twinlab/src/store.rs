@@ -186,6 +186,7 @@ impl Store {
             ("B_owner", "B", Role::Owner),
             ("B_member", "B", Role::Member),
             ("C_owner", "C", Role::Owner),
+            ("C_member", "C", Role::Member),
         ] {
             let email = format!("{}@lab.test", name.to_lowercase());
             s.users.insert(name.into(), User { name: name.into(), tenant: tenant.into(), role, email });

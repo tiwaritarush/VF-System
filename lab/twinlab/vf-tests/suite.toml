@@ -37,6 +37,13 @@ scenario = "F4"
 test = "f4-ignored-scopes.vft.toml"
 subtests = []
 
+# The same bug on tenant C, where the plan lacks scoped_keys: the claim becomes a validation issue.
+[[case]]
+scenario = "F4"
+test = "f4c-ignored-scopes-feature-disabled.vft.toml"
+subtests = []
+expect_vulnerable = "vulnerable_feature_disabled"
+
 [[case]]
 scenario = "F5"
 test = "f5-delegated-chain.vft.toml"

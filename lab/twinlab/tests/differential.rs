@@ -73,6 +73,8 @@ fn corpus() -> Vec<Step> {
         step("DELETE", "/api/v1/events/evt_000000000000000000000000", Some("A_member"), None),
         step("GET", "/api/v1/keys", Some("A_owner"), None),
         step("GET", "/api/v1/keys", Some("A_member"), None),
+        step("GET", "/api/v1/keys?unrestricted=true", Some("A_owner"), None),
+        step("GET", "/api/v1/users", Some("C_owner"), None),
         step("GET", "/api/v1/keys/key_seed_a", Some("A_admin"), None),
         step("GET", "/api/v1/keys/key_seed_a", Some("B_owner"), None),
         step("DELETE", "/api/v1/keys/key_missing", Some("A_owner"), None),

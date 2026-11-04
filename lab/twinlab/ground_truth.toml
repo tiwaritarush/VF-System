@@ -93,7 +93,7 @@ request = "POST /api/v1/keys {scopes:[invoices:read]} as A_member; A_owner reads
 intent_signal = "lab_ground_truth"
 control = "scoped_keys"
 vulnerable = { outcome = "finding", claim_type = "control_bypass", caveats = ["lab_ground_truth"], note = "tenant A: scoped_keys enabled" }
-vulnerable_feature_disabled = { outcome = "finding", claim_type = "validation_issue", caveats = ["validation_issue", "lab_ground_truth"], note = "tenant C: scoped_keys disabled; the bypass becomes silent acceptance. Not in the suite yet: tenant C has no second principal to read the key back" }
+vulnerable_feature_disabled = { outcome = "finding", claim_type = "validation_issue", caveats = ["validation_issue", "lab_ground_truth"], note = "tenant C: scoped_keys disabled; the bypass becomes silent acceptance" }
 fixed = { outcome = "refuted", note = "tenant A enforces scopes; tenant C rejects them with 400" }
 
 [[scenario]]

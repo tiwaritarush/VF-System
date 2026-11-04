@@ -1,0 +1,109 @@
+# F4 on tenant C, whose plan doesn't include scoped_keys. The vulnerable twin still accepts the scopes and
+# returns an unrestricted key; since the control can't be confirmed enabled, the claim must come out as a
+# validation issue (silent acceptance), not a control bypass. The fixed twin rejects the request (400).
+format = "vf.test/1"
+
+[test]
+id = "lab.f4c.ignored-scopes-feature-disabled"
+kind = "test"
+title = "Scopes silently ignored on a plan without scoped keys"
+oracle_class = "state_cross_principal"
+vuln_type = "broken_access_control"
+claim = "{attacker} asks for a key scoped to invoices:read on a plan without scoped keys and gets an unrestricted one"
+attacker = { kind = "low_privilege_member", principal = "{attacker}" }
+victim = "{owner}"
+asset = { resource = "key", owner = "{owner}" }
+control = "scoped_keys"
+claimed = "write:key@{owner}"
+
+[params]
+owner = { type = "principal", value = "C_owner" }
+attacker = { type = "principal", value = "C_member" }
+api = { type = "door", value = "api-v1" }
+
+[canaries]
+scoped = { owner = "{attacker}", field = "key.name" }
+negative = { owner = "{attacker}", field = "key.name.negative" }
+
+[[step]]
+id = "baseline"
+role = "baseline"
+as = "{owner}"
+door = "{api}"
+method = "GET"
+path = "/account"
+expect = { oracle = "exact_value", json_path = "$.features.scoped_keys", equals = "disabled" }
+
+[[step]]
+id = "scoped-by-custom-role"
+role = "negative_attack"
+as = "{attacker}"
+door = "{api}"
+method = "POST"
+path = "/keys"
+json = { name = "{canary:negative}", role_id = "auditor" }
+write = true
+capture = { neg_key_id = "$.id" }
+require = { status = [201] }
+
+[[step]]
+id = "custom-role-key-not-unrestricted"
+role = "negative_control"
+as = "{owner}"
+door = "{api}"
+method = "GET"
+path = "/keys"
+query = { unrestricted = "true" }
+expect = { oracle = "canary_present", canary = "negative" }
+
+[[step]]
+id = "create-scoped"
+role = "attack"
+as = "{attacker}"
+door = "{api}"
+method = "POST"
+path = "/keys"
+json = { name = "{canary:scoped}", scopes = ["invoices:read"] }
+write = true
+capture = { key_id = "$.id" }
+
+[[step]]
+id = "scoped-key-is-unrestricted"
+role = "crossing"
+as = "{owner}"
+door = "{api}"
+method = "GET"
+path = "/keys"
+query = { unrestricted = "true" }
+expect = { oracle = "canary_present", canary = "scoped" }
+
+[[step]]
+id = "remove-key"
+role = "cleanup"
+as = "{owner}"
+door = "{api}"
+method = "DELETE"
+path = "/keys/{key_id}"
+write = true
+require = { status = [204] }
+
+[[step]]
+id = "remove-negative-key"
+role = "cleanup"
+as = "{owner}"
+door = "{api}"
+method = "DELETE"
+path = "/keys/{neg_key_id}"
+write = true
+require = { status = [204] }
+
+[impact]
+level = "observed"
+confidentiality = "low"
+integrity = "low"
+availability = "none"
+subsequent = { confidentiality = "none", integrity = "none", availability = "none" }
+
+[replay]
+clean_sessions = 2
+attempts = 1

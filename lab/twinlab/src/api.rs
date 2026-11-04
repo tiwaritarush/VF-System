@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
@@ -638,10 +638,21 @@ fn key_json(k: &ApiKey) -> Value {
     })
 }
 
-async fn list_keys(State(app): State<App>, headers: HeaderMap) -> Response {
+/// `?unrestricted=true` lists only keys with no scope restriction.
+async fn list_keys(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> Response {
     let db = app.db();
     let w = require!(db, headers, "keys:manage");
-    let list: Vec<Value> = db.keys.values().filter(|k| k.tenant == w.tenant).map(key_json).collect();
+    let only_unrestricted = q.get("unrestricted").is_some_and(|v| v == "true");
+    let list: Vec<Value> = db
+        .keys
+        .values()
+        .filter(|k| k.tenant == w.tenant && (!only_unrestricted || k.allow.is_none()))
+        .map(key_json)
+        .collect();
     reply(200, json!(list))
 }
 

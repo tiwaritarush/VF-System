@@ -24,7 +24,7 @@ Principals are seeded. Authenticate as `Authorization: Bearer lab-<name>`, e.g. 
 |---|---|---|
 | `A_owner`, `A_admin`, `A_member`, `A_member2` | A (pro, `scoped_keys` enabled) | owner, admin, member, member |
 | `B_owner`, `B_member` | B (pro, `scoped_keys` enabled) | owner, member |
-| `C_owner` | C (free, `scoped_keys` disabled) | owner |
+| `C_owner`, `C_member` | C (free, `scoped_keys` disabled) | owner, member |
 
 `/lab/*` (health, reset, mailbox) is lab control, not test surface: the example scope puts it out of scope.
 
