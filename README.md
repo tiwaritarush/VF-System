@@ -34,6 +34,8 @@ Credentials can live in the **OS keychain** (`vf vault put | import | check | rm
 
 **Every finding is a re-runnable proof.** With `--pcf-dir`, each finding is written as a signed Proof-Carrying Finding: a deterministic bundle with the claim, the test as a template, its sub-tests, the evidence and the exact ledger segment. `vf replay finding.pcf` checks the signature, every hash and the ledger chain, then re-runs it with **your own** principals from **your own** signed scope, matched by role, tenant relationship, credential lineage and feature state. Tested with two independent parties: the triager reproduces 10/10 twin findings on the vulnerable twin and 0/10 on the fixed twin.
 
+**Reports lead with the weakness, not the pitch.** `vf report` turns bundles into Markdown where every finding opens with four lines: the claim, the exact principal (with where its credential came from), the strongest caveat, and the decision needed (submit, get more proof, downgrade, decide the framing). Then the CVSS 4.0 score, a VRT category (vf's own mapping, labeled so), the evidence, the steps and the replay command. Lab findings are marked not for submission, and still say what the decision would be on a real target. The exit gate writes one: `lab/.data/report-<ts>.md`.
+
 **On a third-party app too:** [VAmPI](lab/thirdparty/vampi/README.md), a vulnerable API someone else wrote, has a `vulnerable=1/0` switch, so it's a twin pair vf didn't design. Its vulnerable instance gives exactly its three documented bugs as findings (BOLA at AC:L, admin registration at PR:N, another user's password at VC:H/VI:H); its fixed instance gives 0.
 
 Phase 1 is built except for what needs outside inputs: known-bug tests on crAPI and Juice Shop (not runnable in the build sandbox), and the `ldbb` comparison (not in this repository). See [docs/STATUS.md](docs/STATUS.md).
@@ -49,10 +51,12 @@ crates/
   vf-ledger   append-only hash-chained JSONL ledger
   vf-http     the only HTTP client: ArmedRequest only, vault credentials, checked DNS, no redirects
   vf-exec     runs a DSL test: sessions, canaries, oracles, sub-tests, EvidenceSet, gates, ledger
-  vf-cli      the `vf` binary: validate, gates, run, suite, bus, episodes, scope, ledger
+  vf-cli      the `vf` binary: validate, gates, run, suite, bus, campaign, vault, pcf, replay, report, episodes, scope, ledger
   vf-bus      Traffic Bus: history (SQLite), HAR import with attribution, replay/strip_auth/mutate
   vf-brain    episode log (what the Brain learns from)
   vf-campaign durable job queue: campaigns survive restarts
+  vf-pcf      Proof-Carrying Findings: signed bundles, open/verify, bind, replay
+  vf-report   caveat-first Markdown reports from bundles, vf-authored VRT mapping
 lab/
   twinlab     twin app: --variant vulnerable | fixed; vf-tests/ is the exit-gate suite
   lab.sh      one-command lab, prepare (signed scopes + vault), exit-gate

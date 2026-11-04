@@ -2292,6 +2292,7 @@ dependencies = [
  "vf-ledger",
  "vf-pcf",
  "vf-policy",
+ "vf-report",
  "vf-verify",
 ]
 
@@ -2407,6 +2408,28 @@ dependencies = [
  "thiserror",
  "url",
  "vf-core",
+]
+
+[[package]]
+name = "vf-report"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "toml",
+ "twinlab",
+ "vf-core",
+ "vf-exec",
+ "vf-http",
+ "vf-ledger",
+ "vf-pcf",
+ "vf-policy",
+ "vf-verify",
 ]
 
 [[package]]

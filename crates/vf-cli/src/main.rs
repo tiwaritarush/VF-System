@@ -51,6 +51,19 @@ enum Cmd {
         #[arg(long)]
         allow_untrusted_signer: bool,
     },
+    /// A caveat-first Markdown report from PCF bundles (files, or directories of `.pcf` files).
+    Report {
+        #[arg(required = true)]
+        pcfs: Vec<PathBuf>,
+        /// Signers you trust; bundles from anyone else are still reported, flagged as unverified.
+        #[arg(long)]
+        trusted: Option<PathBuf>,
+        #[arg(long, default_value = "vf findings")]
+        title: String,
+        /// Write the report here instead of printing it.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
     /// Credentials in the OS keychain (`--vault keychain` elsewhere).
     #[command(subcommand)]
     Vault(VaultCmd),
@@ -1029,6 +1042,44 @@ fn run(cli: Cli) -> Result<String, Fail> {
         Cmd::Campaign(cmd) => campaign(cmd),
         Cmd::Vault(cmd) => vault(cmd),
         Cmd::Pcf(cmd) => pcf(cmd),
+        Cmd::Report { pcfs, trusted, title, out } => {
+            let keys = match &trusted {
+                Some(t) => signing::parse_trusted(&read(t)?),
+                None => Vec::new(),
+            };
+            let mut files = Vec::new();
+            for p in pcfs {
+                if p.is_dir() {
+                    let mut in_dir: Vec<PathBuf> = std::fs::read_dir(&p)
+                        .map_err(|e| Fail(format!("{}: {e}", p.display()), 2))?
+                        .filter_map(|e| e.ok().map(|e| e.path()))
+                        .filter(|f| f.extension().is_some_and(|x| x == "pcf"))
+                        .collect();
+                    in_dir.sort();
+                    files.extend(in_dir);
+                } else {
+                    files.push(p);
+                }
+            }
+            let mut bundles = Vec::new();
+            for f in &files {
+                // Integrity is required; trust is reported in the finding, not required.
+                let b = vf_pcf::open_file(f, &keys, true).map_err(|e| Fail(format!("{}: {e}", f.display()), 1))?;
+                let name = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                bundles.push((name, b));
+            }
+            if bundles.is_empty() {
+                return Err(Fail("no .pcf bundles found".into(), 2));
+            }
+            let md = vf_report::report_markdown(&title, &bundles);
+            match out {
+                Some(o) => {
+                    std::fs::write(&o, md).map_err(|e| Fail(format!("{}: {e}", o.display()), 2))?;
+                    Ok(format!("wrote {} ({} findings)", o.display(), bundles.len()))
+                }
+                None => Ok(md),
+            }
+        }
         Cmd::Replay { pcf, target, binds, allow_untrusted_signer } => {
             let keys = signing::parse_trusted(&read(&target.trusted)?);
             let bundle = vf_pcf::open_file(&pcf, &keys, allow_untrusted_signer)

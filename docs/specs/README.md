@@ -9,7 +9,7 @@ These are the contracts Phase 1 builds on. Each one is short enough to read in o
 | [Test DSL](test-dsl.md) | The declarative format for tests, sub-tests and Technique Library templates: steps, roles, oracles, canaries, captures, parameters | Hand-written Phase 1 tests, Skeptic sub-tests and model-drafted tests all use it. Models emit it, so it has to be data with a schema, not code | `vf-core::dsl` |
 | [Proof-Carrying Finding (PCF)](pcf.md) | The signed bundle layout, the manifest, the hash-chained ledger and what `vf replay` checks | Phase 1 writes the ledger from day one, and Phase 2's replay must be able to read it | `vf-core::pcf`, `vf-ledger` |
 
-Added in Phase 1: [episode log](episode-log.md) (`vf.episode/1`), what the Brain learns from.
+Added in Phase 1: [episode log](episode-log.md) (`vf.episode/1`), what the Brain learns from. Added in Phase 2: [caveat-first report](report.md) (`vf report`, with the vf-authored VRT mapping).
 
 Decisions taken while writing these are recorded in [`docs/adr/`](../adr/).
 
@@ -24,6 +24,7 @@ Every file format carries `format = "vf.<name>/<major>"`. A reader rejects a maj
 | Scope file | v1 draft, implemented and tested |
 | EvidenceSet + gates | v1 draft, implemented and tested; `vf-exec` assembles EvidenceSets from live runs |
 | Test DSL | v1 draft, parser, static checks and executor (`vf-exec`) implemented; the twin-lab suite runs through it |
-| PCF | v1 draft, manifest and ledger implemented; bundle writer, signing of bundles and `vf replay` are Phase 2 |
+| PCF | v1 draft; manifest, ledger, bundle writer, bundle signing and `vf replay` implemented and tested (redacted `artifacts/` excerpts not yet) |
+| Report | v1 draft, implemented (`vf-report`) and tested on every twin-lab finding |
 
 Still open: reconciling the ledger format with `ldbb` (Phase 0 roadmap item). `ldbb` isn't in this repository, so the ledger here is a clean design that should be compared with it before Phase 1 freezes the format.

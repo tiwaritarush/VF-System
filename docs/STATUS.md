@@ -36,7 +36,7 @@ The working checklist against [PLAN.md §8](PLAN.md). Every item is either **don
 | PCF bundles (deterministic signed tar) + `vf pcf verify/show` + `vf replay` with the re-runner's own principals (role, tenant relation, lineage and feature state carried in the bundle) | done | `crates/vf-pcf/tests/replay_every_finding.rs`: a triager with a different scope, names, vault and ledger reproduces 10/10 findings on the vulnerable twin, 0/10 on the fixed twin; tampering and untrusted signers rejected. Live: the same through the CLI |
 | Principal app identity (`attributes`, `{attacker.username}`) | done | needed so replays work with other people's principal names |
 | Numeric CVSS 4.0 score + rating (RustSec `cvss`; exact half-up rounding) | done | cross-checked against an independent port of FIRST's reference calculator on all 104,976 base vectors: identical; FIRST's JavaScript shows 0.1 less on 522 exact ties (binary float rounding), pinned in the test |
-| Caveat-first report + VRT mapping | next | |
+| Caveat-first report + vf-authored VRT mapping (`vf report`, [spec](specs/report.md)) | done | `crates/vf-report/tests/report_from_suite.rs`: every twin finding opens with claim, exact principal, caveat, decision in that order, the lab banner first, the computed score, no credential material; decisions follow the claim type and caveats (F4C downgrade, F5 framing, F6 more proof); findings sorted by score. Live: `./lab/lab.sh exit-gate` now writes the bundles and `report-<ts>.md` |
 | Infrastructure Kit (callback + webhook receiver + mail sink), Session Keeper | next | |
 
 ## Phase 2b onward
