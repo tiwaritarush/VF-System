@@ -36,6 +36,9 @@ enum Cmd {
     /// Ledger tools.
     #[command(subcommand)]
     Ledger(LedgerCmd),
+    /// Durable campaigns: a job queue that survives restarts.
+    #[command(subcommand)]
+    Campaign(CampaignCmd),
     /// The Traffic Bus: HTTP history, HAR import, replay through the kernel.
     #[command(subcommand)]
     Bus(BusCmd),
@@ -271,6 +274,151 @@ enum BusCmd {
         #[command(flatten)]
         target: Target,
     },
+}
+
+#[derive(Subcommand)]
+enum CampaignCmd {
+    /// Queue one test (and its sub-tests).
+    Add {
+        test: PathBuf,
+        #[arg(long = "subtest")]
+        subtests: Vec<PathBuf>,
+        #[arg(long)]
+        label: Option<String>,
+        #[arg(long, default_value = ".vf/campaign.sqlite")]
+        db: PathBuf,
+        #[arg(long)]
+        scope: PathBuf,
+        #[arg(long)]
+        trusted: PathBuf,
+    },
+    /// Queue every case of a lab suite (with lab ground truth intent if given).
+    AddSuite {
+        dir: PathBuf,
+        #[arg(long)]
+        ground_truth: Option<PathBuf>,
+        #[arg(long, default_value = ".vf/campaign.sqlite")]
+        db: PathBuf,
+        #[arg(long)]
+        scope: PathBuf,
+        #[arg(long)]
+        trusted: PathBuf,
+    },
+    /// Work through queued jobs. Ctrl-C stops after the job in progress (its cleanup included).
+    Run {
+        #[arg(long, default_value = ".vf/campaign.sqlite")]
+        db: PathBuf,
+        /// Stop after this many jobs.
+        #[arg(long)]
+        max: Option<usize>,
+        /// First re-queue jobs interrupted by a crash (their cleanup wasn't verified; check the target).
+        #[arg(long)]
+        resume: bool,
+        #[command(flatten)]
+        target: Target,
+    },
+    /// Show every job and its outcome.
+    Status {
+        #[arg(long, default_value = ".vf/campaign.sqlite")]
+        db: PathBuf,
+    },
+}
+
+fn open_queue(db: &Path, scope_id: &str) -> Result<vf_campaign::Queue, Fail> {
+    if let Some(dir) = db.parent().filter(|d| !d.as_os_str().is_empty()) {
+        io(std::fs::create_dir_all(dir), dir)?;
+    }
+    vf_campaign::Queue::open(db, scope_id).map_err(|e| Fail(e.to_string(), 1))
+}
+
+fn campaign(cmd: CampaignCmd) -> Result<String, Fail> {
+    match cmd {
+        CampaignCmd::Add { test, subtests, label, db, scope, trusted } => {
+            let scope = signed_scope(&scope, &trusted)?;
+            load_test(&test)?;
+            let mut q = open_queue(&db, &scope.scope.id)?;
+            let id = q
+                .enqueue(&vf_campaign::JobSpec { test, subtests, lab_intent: None, label })
+                .map_err(|e| Fail(e.to_string(), 2))?;
+            Ok(format!("queued job {id}"))
+        }
+        CampaignCmd::AddSuite { dir, ground_truth: gt, db, scope, trusted } => {
+            let scope = signed_scope(&scope, &trusted)?;
+            let suite: vf_exec::suite::Suite =
+                toml::from_str(&read(&dir.join("suite.toml"))?).map_err(|e| Fail(e.to_string(), 1))?;
+            let gt = gt.as_deref().map(ground_truth).transpose()?;
+            let mut q = open_queue(&db, &scope.scope.id)?;
+            for c in &suite.case {
+                q.enqueue(&vf_campaign::JobSpec {
+                    test: dir.join(&c.test),
+                    subtests: c.subtests.iter().map(|s| dir.join(s)).collect(),
+                    lab_intent: gt.as_ref().and_then(|g| g.intended(&c.scenario)),
+                    label: Some(c.scenario.clone()),
+                })
+                .map_err(|e| Fail(e.to_string(), 2))?;
+            }
+            Ok(format!("queued {} jobs", suite.case.len()))
+        }
+        CampaignCmd::Run { db, max, resume, target } => {
+            let mut l = live(&target)?;
+            let mut q = open_queue(&db, &l.kernel.scope().scope.id.clone())?;
+            let mut out = String::new();
+            if !q.recovered.is_empty() {
+                out.push_str(&format!(
+                    "jobs {:?} were interrupted by a crash: their cleanup wasn't verified. Check the target, then use --resume.\n",
+                    q.recovered
+                ));
+            }
+            if resume {
+                let ids = q.resume(&mut l.ledger).map_err(|e| Fail(e.to_string(), 2))?;
+                out.push_str(&format!("re-queued {ids:?}\n"));
+            }
+            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let ran = runtime()?
+                .block_on(async {
+                    let flag = stop.clone();
+                    tokio::spawn(async move {
+                        if tokio::signal::ctrl_c().await.is_ok() {
+                            eprintln!("stopping after the job in progress…");
+                            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                        }
+                    });
+                    let mut exec = vf_exec::Executor::new(&mut l.kernel, &mut l.client, &mut l.ledger)
+                        .with_episodes(&mut l.episodes);
+                    vf_campaign::work(&mut q, &mut exec, l.approver.as_mut(), l.key, &l.nonce, max, &stop).await
+                })
+                .map_err(|e| Fail(e.to_string(), 1))?;
+            out.push_str(&format!(
+                "ran {ran} jobs; {:?}\nledger: {}",
+                q.counts().unwrap_or_default(),
+                l.ledger_path.display()
+            ));
+            Ok(out)
+        }
+        CampaignCmd::Status { db } => {
+            let q = vf_campaign::Queue::open_existing(&db).map_err(|e| Fail(e.to_string(), 1))?;
+            let mut out = format!("{:>4}  {:<12} {:<6} {:<3} {:<16} detail", "job", "state", "label", "try", "outcome");
+            for j in q.jobs().map_err(|e| Fail(e.to_string(), 2))? {
+                let (o, d) = match &j.outcome {
+                    Some(v) => (
+                        v["outcome"].as_str().unwrap_or("").to_string(),
+                        v["detail"].as_str().unwrap_or("").to_string(),
+                    ),
+                    None => (String::new(), j.error.clone().unwrap_or_default()),
+                };
+                out.push_str(&format!(
+                    "\n{:>4}  {:<12} {:<6} {:<3} {:<16} {}",
+                    j.id,
+                    format!("{:?}", j.state).to_lowercase(),
+                    j.spec.label.as_deref().unwrap_or("-"),
+                    j.attempts,
+                    o,
+                    d
+                ));
+            }
+            Ok(out)
+        }
+    }
 }
 
 /// Verify the scope's signature against the trust file, then load and validate it.
@@ -635,6 +783,7 @@ fn run(cli: Cli) -> Result<String, Fail> {
             }
         },
         Cmd::Bus(cmd) => bus(cmd),
+        Cmd::Campaign(cmd) => campaign(cmd),
         Cmd::Episodes { file } => {
             let eps = vf_brain::read_all(&file).map_err(|e| Fail(format!("{}: {e}", file.display()), 1))?;
             let mut by_kind = std::collections::BTreeMap::<&str, usize>::new();

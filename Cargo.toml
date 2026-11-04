@@ -19,6 +19,7 @@ vf-oracle = { path = "crates/vf-oracle" }
 vf-exec = { path = "crates/vf-exec" }
 vf-brain = { path = "crates/vf-brain" }
 vf-bus = { path = "crates/vf-bus" }
+vf-campaign = { path = "crates/vf-campaign" }
 twinlab = { path = "lab/twinlab" }
 
 serde = { version = "1.0", features = ["derive"] }

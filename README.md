@@ -28,7 +28,9 @@ Every run also writes an **episode** (`vf.episode/1`: context features, options,
 
 The **Traffic Bus core** is in: an HTTP history indexed by principal, door, resource, template and parameter; HAR import that attributes each request to a principal by matching its credential against the vault and then drops the credential; and `replay` / `strip_auth` / `mutate` through the kernel. A replay comparison is a lead, never a finding. A **recording proxy** (`vf bus proxy`) takes a browser you drive by hand, over HTTP or HTTPS: in-scope requests from test accounts go through the kernel and into history; out-of-scope requests and credentials that match no test principal are blocked. HTTPS is intercepted only for in-scope origins, with a local CA you trust in that one browser profile; vf still verifies the target's real certificate on its own connection.
 
-Still to build for Phase 1: the durable job queue and the OS keychain vault. The rest of the exit check, "known lab BOLAs verified" on crAPI, VAmPI and Juice Shop, needs DSL tests for those apps.
+Campaigns are **durable** (`vf campaign add-suite | add | run | status`): jobs live in SQLite, a finished job is never re-run, and a job interrupted by a crash is held until you `--resume` it, because its cleanup never ran.
+
+Still to build for Phase 1: the OS keychain vault. The rest of the exit check, "known lab BOLAs verified" on crAPI, VAmPI and Juice Shop, needs DSL tests for those apps.
 
 ## Layout
 
@@ -44,6 +46,7 @@ crates/
   vf-cli      the `vf` binary: validate, gates, run, suite, bus, episodes, scope, ledger
   vf-bus      Traffic Bus: history (SQLite), HAR import with attribution, replay/strip_auth/mutate
   vf-brain    episode log (what the Brain learns from)
+  vf-campaign durable job queue: campaigns survive restarts
 lab/
   twinlab     twin app: --variant vulnerable | fixed; vf-tests/ is the exit-gate suite
   lab.sh      one-command lab, prepare (signed scopes + vault), exit-gate

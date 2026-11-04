@@ -2152,6 +2152,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "vf-campaign"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "toml",
+ "twinlab",
+ "vf-core",
+ "vf-exec",
+ "vf-http",
+ "vf-ledger",
+ "vf-policy",
+]
+
+[[package]]
 name = "vf-cli"
 version = "0.1.0"
 dependencies = [
@@ -2162,8 +2182,10 @@ dependencies = [
  "serde_json",
  "sha2",
  "tokio",
+ "toml",
  "vf-brain",
  "vf-bus",
+ "vf-campaign",
  "vf-core",
  "vf-exec",
  "vf-http",
