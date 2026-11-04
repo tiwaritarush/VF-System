@@ -9,5 +9,5 @@ pub mod gates;
 pub mod limits;
 pub mod severity;
 
-pub use gates::{Finding, GateContext, Outcome, run};
+pub use gates::{Finding, GateContext, Outcome, preflight, run};
 pub use severity::{Caveat, Rating, severity};

@@ -61,7 +61,10 @@ impl Candidate {
     }
 }
 
-pub const OBJECT_LEVEL_CLASSES: &[&str] = &["canary_cross_principal", "state_cross_principal"];
+/// Oracle classes in v1. Object-level ones (an object reached by ID) need an object-ID source (G2 rule 5).
+pub const OBJECT_LEVEL_CLASSES: &[&str] = &["canary_cross_principal", "value_cross_principal", "state_cross_principal"];
+/// A tenant-wide singleton (e.g. account settings): no object ID involved.
+pub const SINGLETON_CLASSES: &[&str] = &["setting_cross_principal"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

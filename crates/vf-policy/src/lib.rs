@@ -41,6 +41,8 @@ pub enum Denied {
     ApprovalMismatch,
     #[error("resolved address {0} is not allowed")]
     ResolvedAddress(IpAddr),
+    #[error("header \"{0}\" is injected by the kernel's client, never by the request")]
+    CredentialHeader(String),
 }
 
 /// What an engine wants to send. Becomes an [`ArmedRequest`] only through [`Kernel::authorize`].
@@ -50,13 +52,30 @@ pub struct RequestIntent {
     pub url: Url,
     pub principal: String,
     pub class: CapabilityClass,
+    /// Extra headers. Credential headers are rejected: only `vf-http` injects credentials.
+    pub headers: Vec<(String, String)>,
+    pub body: Option<Vec<u8>>,
 }
 
+/// Headers a request may never carry itself; credentials come from the vault, injected by `vf-http`.
+pub const CREDENTIAL_HEADERS: &[&str] = &["authorization", "cookie", "proxy-authorization", "host"];
+
 impl RequestIntent {
-    /// Stable digest shown to the human who approves a write.
+    pub fn new(method: Method, url: Url, principal: impl Into<String>, class: CapabilityClass) -> Self {
+        Self { method, url, principal: principal.into(), class, headers: Vec::new(), body: None }
+    }
+
+    /// Stable digest shown to the human who approves a write. Covers the whole request, body included,
+    /// so an approval can't be reused for a different request.
     pub fn digest(&self) -> String {
-        let s = format!("{:?} {} as {} [{:?}]", self.method, self.url, self.principal, self.class);
-        hex::encode(Sha256::digest(s.as_bytes()))[..16].to_string()
+        let mut h = Sha256::new();
+        h.update(format!("{:?} {} as {} [{:?}]\n", self.method, self.url, self.principal, self.class).as_bytes());
+        for (k, v) in &self.headers {
+            h.update(format!("{}: {v}\n", k.to_ascii_lowercase()).as_bytes());
+        }
+        h.update(b"\n");
+        h.update(self.body.as_deref().unwrap_or_default());
+        hex::encode(h.finalize())[..16].to_string()
     }
 }
 
@@ -158,6 +177,11 @@ impl Kernel {
         if !self.scope.policy.allow_classes.contains(&intent.class) || intent.class == CapabilityClass::C5 {
             return Err(Denied::ClassNotAllowed(intent.class));
         }
+        if let Some((h, _)) =
+            intent.headers.iter().find(|(h, _)| CREDENTIAL_HEADERS.contains(&h.to_ascii_lowercase().as_str()))
+        {
+            return Err(Denied::CredentialHeader(h.clone()));
+        }
         if intent.principal != "anonymous" && self.scope.principal(&intent.principal).is_none() {
             return Err(Denied::UnknownPrincipal(intent.principal.clone()));
         }
@@ -218,12 +242,7 @@ mod tests {
     }
 
     fn get(url: &str) -> RequestIntent {
-        RequestIntent {
-            method: Method::Get,
-            url: Url::parse(url).unwrap(),
-            principal: "B_member".into(),
-            class: CapabilityClass::C2,
-        }
+        RequestIntent::new(Method::Get, Url::parse(url).unwrap(), "B_member", CapabilityClass::C2)
     }
 
     #[test]
@@ -274,7 +293,18 @@ mod tests {
         let other = Approval::for_digest("0000000000000000", "you");
         assert_eq!(k.authorize(w.clone(), now, Some(&other)), Err(Denied::ApprovalMismatch));
         let ok = Approval::for_digest(d, "you");
+        let mut other_body = w.clone();
+        other_body.body = Some(b"{\"amount\":1}".to_vec());
+        assert_eq!(k.authorize(other_body, now, Some(&ok)), Err(Denied::ApprovalMismatch), "approval binds the body");
         assert_eq!(k.authorize(w, now, Some(&ok)).unwrap().approved_by(), Some("you"));
+    }
+
+    #[test]
+    fn requests_cannot_carry_credentials() {
+        let (mut k, now) = kernel();
+        let mut i = get("http://127.0.0.1:8081/");
+        i.headers.push(("Authorization".into(), "Bearer stolen".into()));
+        assert_eq!(k.authorize(i, now, None), Err(Denied::CredentialHeader("Authorization".into())));
     }
 
     #[test]

@@ -132,7 +132,9 @@ A sub-test turns one benign or limiting explanation into something the engine ru
 | `v1` | always | `documented_behavior` |
 | `v1` | `attacker.kind = victim_assisted` | `active_interaction_required` |
 
-Object-level oracle classes in v1: `canary_cross_principal`, `state_cross_principal`.
+Oracle classes in v1. Object-level (an object reached by its ID, so an ID source matters): `canary_cross_principal`, `value_cross_principal`, `state_cross_principal`. Singleton (a tenant-wide object such as account settings, no ID involved): `setting_cross_principal`.
+
+**Preflight.** G2 rules 1 and 2 need only the candidate. The executor runs them (`vf_verify::preflight`) before sending any traffic, so a claim that's void by its own preconditions costs zero requests.
 
 ## 4. Severity: `severity(&EvidenceSet, &GateContext) -> Rating`
 

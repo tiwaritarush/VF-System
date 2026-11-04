@@ -12,9 +12,12 @@ publish = false
 [workspace.dependencies]
 vf-core = { path = "crates/vf-core" }
 vf-policy = { path = "crates/vf-policy" }
-vf-oracle = { path = "crates/vf-oracle" }
 vf-verify = { path = "crates/vf-verify" }
 vf-ledger = { path = "crates/vf-ledger" }
+vf-http = { path = "crates/vf-http" }
+vf-oracle = { path = "crates/vf-oracle" }
+vf-exec = { path = "crates/vf-exec" }
+twinlab = { path = "lab/twinlab" }
 
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0.140"
@@ -29,9 +32,10 @@ url = "2.5"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
 clap = { version = "4.5", features = ["derive"] }
 axum = "0.8"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "time"] }
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use serde::Serialize;
-use vf_core::evidence::{Authority, EvidenceSet, GateId, ImpactLevel, IntentSignal, Limitation};
+use vf_core::evidence::{Authority, Candidate, EvidenceSet, GateId, ImpactLevel, IntentSignal, Limitation};
 use vf_core::pcf::ClaimType;
 use vf_core::scope::{Environment, Roles, ScopeFile};
 
@@ -165,9 +165,10 @@ fn check(gate: GateId, ev: &EvidenceSet, ctx: &GateContext) -> Option<Outcome> {
     }
 }
 
-fn g2_attacker_model(ev: &EvidenceSet) -> Option<Outcome> {
+/// The attacker-model checks that need only the candidate (G2 rules 1 and 2). The executor runs this
+/// before sending any traffic, so an absurd claim costs zero requests. `run()` applies it again at G2.
+pub fn preflight(c: &Candidate) -> Option<Outcome> {
     use vf_core::evidence::Capability as Cap;
-    let c = &ev.candidate;
     let victim_secret = c.preconditions.iter().find(|p| p.is_victim_secret());
     // Authority the attacker already starts with, from its declared preconditions.
     let start = match (victim_secret, &c.victim) {
@@ -185,8 +186,12 @@ fn g2_attacker_model(ev: &EvidenceSet) -> Option<Outcome> {
             rule: format!("precondition dominance: starting with {start} already gives the claimed {}", c.claimed),
         });
     }
-    if let Some(s) = victim_secret {
-        return Some(Outcome::Void { rule: format!("victim secret in preconditions: {s:?}") });
+    victim_secret.map(|s| Outcome::Void { rule: format!("victim secret in preconditions: {s:?}") })
+}
+
+fn g2_attacker_model(ev: &EvidenceSet) -> Option<Outcome> {
+    if let Some(void) = preflight(&ev.candidate) {
+        return Some(void);
     }
     if limits::state(ev, Limitation::SameOrganization) == Some(LimitState::Confirmed) {
         return Some(Outcome::Void {

@@ -1,0 +1,744 @@
+//! `vf-exec`: run one `vf.test/1` test end to end and let the gates decide.
+//!
+//! ```text
+//! test ─► preflight (G2 on the candidate alone: an absurd claim sends zero requests)
+//!      ─► for each clean session: steps ─► kernel.authorize ─► vf-http ─► oracles ─► ledger
+//!            (session 0 also runs the sub-tests, before cleanup)
+//!      ─► EvidenceSet ─► vf_verify::run ─► ledger
+//! ```
+//!
+//! Everything the gates see is assembled here from what actually happened on the wire. Nothing comes from
+//! a model, and the test author's declarations (impact) are checked against the oracles (DSL spec §9).
+
+use std::collections::BTreeMap;
+
+use chrono::Utc;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use url::Url;
+use vf_core::dsl::{Expect, FiredCondition, Step, StepRole, TestFile};
+use vf_core::evidence::{
+    Asset, Attacker, AttackerKind, Candidate, Capability, Cia, Cleanup, CredentialUse, Effect, EvidenceSet, Impact,
+    ImpactLevel, IntentSignal, LibraryVersion, Limitation, OracleKind, OracleResult, Oracles, Origin, ReplayEvidence,
+    ScopeCheck, SubTestKind, SubTestRecord, SubTestResult, SubTestStatus,
+};
+use vf_core::scope::{CapabilityClass, FeatureState, ScopeFile};
+use vf_http::{Client, Exchange};
+use vf_ledger::{Kind, Ledger, LedgerError};
+use vf_oracle::{Bindings, Response, canary, evaluate};
+use vf_policy::{Approval, ArmedRequest, Denied, Kernel, RequestIntent};
+use vf_verify::{GateContext, Outcome};
+
+/// Decides whether a write may go ahead. The kernel asks for every state-changing request.
+pub trait Approver {
+    /// Return who approved, or `None` to refuse.
+    fn approve(&mut self, intent: &RequestIntent, digest: &str) -> Option<String>;
+    /// Lab-only approvers are refused under an `authorized` scope.
+    fn lab_only(&self) -> bool {
+        false
+    }
+}
+
+/// Approves every write. Only usable with a `lab` scope: the executor refuses it otherwise.
+pub struct LabAutoApprove;
+
+impl Approver for LabAutoApprove {
+    fn approve(&mut self, _: &RequestIntent, _: &str) -> Option<String> {
+        Some("operator (lab auto-approve)".into())
+    }
+    fn lab_only(&self) -> bool {
+        true
+    }
+}
+
+/// Refuses every write.
+pub struct DenyWrites;
+
+impl Approver for DenyWrites {
+    fn approve(&mut self, _: &RequestIntent, _: &str) -> Option<String> {
+        None
+    }
+}
+
+pub struct RunConfig<'a> {
+    /// Keys the canaries. Random per campaign; never logged.
+    pub campaign_key: [u8; 32],
+    /// Distinguishes this run's canaries and IDs from earlier runs.
+    pub run_nonce: String,
+    pub approver: &'a mut dyn Approver,
+    /// Lab ground truth for this scenario (`intended`), used only under a `lab` scope (ADR 0001).
+    pub lab_intent: Option<bool>,
+}
+
+#[derive(Debug)]
+pub enum RunReport {
+    /// The gates ran on evidence assembled from the run.
+    Gated { outcome: Outcome, evidence: Box<EvidenceSet> },
+    /// Void before any traffic: the candidate's own preconditions decide it.
+    Preflight { outcome: Outcome },
+    /// The run couldn't complete its evidence (a precondition failed, a write wasn't approved, the kernel
+    /// denied a request, the client halted). The candidate stays a lead.
+    Stopped { reason: String },
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ExecError {
+    #[error("ledger: {0}")]
+    Ledger(#[from] LedgerError),
+    #[error("{0}")]
+    Config(String),
+}
+
+/// Why a step couldn't produce evidence. Becomes `RunReport::Stopped` (or `not_run` for a sub-test).
+enum Halt {
+    Stop(String),
+    Fatal(ExecError),
+}
+
+impl From<LedgerError> for Halt {
+    fn from(e: LedgerError) -> Self {
+        Halt::Fatal(ExecError::Ledger(e))
+    }
+}
+
+fn stop<T>(msg: impl Into<String>) -> Result<T, Halt> {
+    Err(Halt::Stop(msg.into()))
+}
+
+fn sha256_hex(b: &[u8]) -> String {
+    hex::encode(Sha256::digest(b))
+}
+
+fn value_string(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
+}
+
+fn oracle_kind(e: &Expect) -> OracleKind {
+    match e {
+        Expect::CanaryPresent { .. } => OracleKind::CanaryPresent,
+        Expect::ValuePresent { .. } => OracleKind::ValuePresent,
+        Expect::ExactValue { .. } => OracleKind::ExactValue,
+        Expect::OobCallback { .. } => OracleKind::OobCallback,
+        Expect::BrowserBeacon { .. } => OracleKind::BrowserBeacon,
+    }
+}
+
+/// One oracle role's results across sessions and attempts.
+#[derive(Default)]
+struct Tally {
+    kind: Option<OracleKind>,
+    evaluations: u32,
+    fired: u32,
+    sessions_fired: u32,
+    first_fired_ref: Option<String>,
+    last_ref: Option<String>,
+}
+
+impl Tally {
+    fn add(&mut self, kind: OracleKind, fired: bool, ledger_ref: String) {
+        self.kind = Some(kind);
+        self.evaluations += 1;
+        if fired {
+            self.fired += 1;
+            self.first_fired_ref.get_or_insert_with(|| ledger_ref.clone());
+        }
+        self.last_ref = Some(ledger_ref);
+    }
+
+    fn result(&self, fired: bool) -> Option<OracleResult> {
+        let ledger_ref = if fired { self.first_fired_ref.clone() } else { self.last_ref.clone() }?;
+        Some(OracleResult { kind: self.kind?, fired, ledger_ref })
+    }
+}
+
+#[derive(Default)]
+struct Observed {
+    baseline: Tally,
+    crossing: Tally,
+    negative: Tally,
+    /// door id → fired in any session
+    intent_doors: BTreeMap<String, bool>,
+    breadth_fired: bool,
+    /// The baseline didn't fire in at least one session.
+    baseline_failed: bool,
+    wrote: bool,
+    cleanup_ok: bool,
+    ledger_refs: Vec<String>,
+    subtests: Vec<SubTestRecord>,
+}
+
+pub struct Executor<'a> {
+    kernel: &'a mut Kernel,
+    client: &'a mut Client,
+    ledger: &'a mut Ledger,
+    scope: ScopeFile,
+}
+
+impl<'a> Executor<'a> {
+    /// The kernel must already be armed for this scope.
+    pub fn new(kernel: &'a mut Kernel, client: &'a mut Client, ledger: &'a mut Ledger) -> Self {
+        let scope = kernel.scope().clone();
+        Self { kernel, client, ledger, scope }
+    }
+
+    /// Run `test` (with its library sub-tests) and return what the gates decided.
+    pub async fn run(
+        &mut self,
+        test: &TestFile,
+        subtests: &[TestFile],
+        cfg: &mut RunConfig<'_>,
+    ) -> Result<RunReport, ExecError> {
+        test.check().map_err(|e| ExecError::Config(format!("test {} is invalid:\n{e}", test.test.id)))?;
+        test.validate_against(&self.scope).map_err(|e| ExecError::Config(format!("{e}")))?;
+        for s in subtests {
+            s.check().map_err(|e| ExecError::Config(format!("sub-test {} is invalid:\n{e}", s.test.id)))?;
+            if s.subtest.is_none() {
+                return Err(ExecError::Config(format!("{} is not a sub-test", s.test.id)));
+            }
+        }
+        if cfg.approver.lab_only() && self.scope.scope.environment != vf_core::scope::Environment::Lab {
+            return Err(ExecError::Config("lab auto-approve is refused under an authorized scope".into()));
+        }
+
+        let base = base_values(test);
+        let candidate = self.candidate(test, &base, &cfg.run_nonce)?;
+        self.ledger.append(
+            Kind::Note,
+            json!({"event": "test_start", "test": test.test.id, "candidate": candidate.id, "scope": self.scope.scope.id}),
+        )?;
+
+        if let Some(outcome) = vf_verify::preflight(&candidate) {
+            self.ledger.append(Kind::Gate, json!({"stage": "preflight", "outcome": outcome}))?;
+            return Ok(RunReport::Preflight { outcome });
+        }
+
+        let mut obs = Observed { cleanup_ok: true, ..Default::default() };
+        for session in 0..test.replay.clean_sessions {
+            let run_id = format!("{}-{session}", cfg.run_nonce);
+            let mut b = Bindings { canaries: self.canaries(test, &base, &run_id, cfg), values: base.clone() };
+            let main = self.session(test, subtests, &candidate, &mut b, session, &mut obs, cfg).await;
+            let cleanup = self.cleanup(test, &b, session, &mut obs, cfg).await;
+            for r in [main, cleanup] {
+                match r {
+                    Ok(()) => {}
+                    Err(Halt::Fatal(e)) => return Err(e),
+                    Err(Halt::Stop(reason)) => {
+                        self.ledger.append(Kind::Note, json!({"event": "stopped", "reason": reason}))?;
+                        return Ok(RunReport::Stopped { reason });
+                    }
+                }
+            }
+        }
+        obs.subtests.extend(self.standard_subtests(&candidate)?);
+
+        let evidence = self.evidence(test, candidate, obs, cfg)?;
+        evidence.validate().map_err(|e| ExecError::Config(format!("assembled evidence is invalid:\n{e}")))?;
+        let outcome = vf_verify::run(&evidence, &GateContext::from_scope(&self.scope));
+        self.ledger.append(Kind::Gate, json!({"stage": "gates", "outcome": outcome}))?;
+        Ok(RunReport::Gated { outcome, evidence: Box::new(evidence) })
+    }
+
+    fn candidate(&self, test: &TestFile, base: &BTreeMap<String, String>, nonce: &str) -> Result<Candidate, ExecError> {
+        let b = Bindings { canaries: BTreeMap::new(), values: base.clone() };
+        let r = |s: &str| b.resolve(s).map_err(|e| ExecError::Config(format!("{}: {e}", test.test.id)));
+        let h = &test.test;
+        let attacker = r(&h.attacker.principal)?;
+        let preconditions = h.preconditions.clone().unwrap_or_else(|| {
+            if h.attacker.kind == AttackerKind::Anonymous {
+                vec![Capability::Internet]
+            } else {
+                vec![Capability::Internet, Capability::OwnAccount]
+            }
+        });
+        Ok(Candidate {
+            id: format!("{}#{nonce}", h.id),
+            claim: r(&h.claim)?,
+            oracle_class: h.oracle_class.clone(),
+            vuln_type: h.vuln_type.clone(),
+            attacker: Attacker { kind: h.attacker.kind, principal: attacker },
+            victim: h.victim.as_deref().map(r).transpose()?,
+            asset: Asset { resource: h.asset.resource.clone(), owner: r(&h.asset.owner)? },
+            control: h.control.clone(),
+            preconditions,
+            claimed: r(&h.claimed)?.parse().map_err(ExecError::Config)?,
+        })
+    }
+
+    fn canaries(
+        &self,
+        test: &TestFile,
+        base: &BTreeMap<String, String>,
+        run_id: &str,
+        cfg: &RunConfig<'_>,
+    ) -> BTreeMap<String, String> {
+        let b = Bindings { canaries: BTreeMap::new(), values: base.clone() };
+        test.canaries
+            .iter()
+            .map(|(label, d)| {
+                let owner = b.resolve(&d.owner).unwrap_or_else(|_| d.owner.clone());
+                (label.clone(), canary(&cfg.campaign_key, &owner, &d.field, run_id, label))
+            })
+            .collect()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn session(
+        &mut self,
+        test: &TestFile,
+        subtests: &[TestFile],
+        candidate: &Candidate,
+        b: &mut Bindings,
+        session: u32,
+        obs: &mut Observed,
+        cfg: &mut RunConfig<'_>,
+    ) -> Result<(), Halt> {
+        let mut crossing_fired = false;
+        let mut baseline_all = true;
+        for step in test.step.iter().filter(|s| s.role != StepRole::Cleanup) {
+            let repeats = if step.role == StepRole::Crossing { test.replay.attempts } else { 1 };
+            for attempt in 0..repeats {
+                let x = self.exchange(step, b, session, attempt, cfg).await?;
+                obs.wrote |= step.method.changes_state();
+                if let Some(req) = &step.require
+                    && !req.status.contains(&x.status)
+                {
+                    return stop(format!(
+                        "precondition failed: step \"{}\" expected status {:?}, got {}",
+                        step.id, req.status, x.status
+                    ));
+                }
+                if attempt == 0 {
+                    capture(step, &x, b);
+                }
+                let Some(expect) = &step.expect else { continue };
+                let (fired, r) = self.oracle(step, expect, &x, b, session, attempt)?;
+                obs.ledger_refs.push(r.clone());
+                let kind = oracle_kind(expect);
+                match step.role {
+                    StepRole::Baseline => {
+                        obs.baseline.add(kind, fired, r);
+                        baseline_all &= fired;
+                    }
+                    StepRole::Crossing => {
+                        obs.crossing.add(kind, fired, r);
+                        crossing_fired |= fired;
+                    }
+                    StepRole::NegativeControl => {
+                        obs.negative.add(kind, fired, r);
+                    }
+                    StepRole::IntentDoor => {
+                        let door = b.values.get(step.door.trim_matches(['{', '}'])).cloned().unwrap_or_default();
+                        *obs.intent_doors.entry(door).or_default() |= fired;
+                    }
+                    StepRole::Breadth => obs.breadth_fired |= fired,
+                    _ => {}
+                }
+            }
+        }
+        if crossing_fired {
+            obs.crossing.sessions_fired += 1;
+        }
+        obs.baseline_failed |= !baseline_all;
+        if session == 0 {
+            for sub in subtests {
+                let rec = self.run_subtest(sub, candidate, b, cfg).await?;
+                if let SubTestStatus::Executed { ledger_ref, .. } = &rec.status {
+                    obs.ledger_refs.push(ledger_ref.clone());
+                }
+                obs.subtests.push(rec);
+            }
+        }
+        Ok(())
+    }
+
+    /// Cleanup steps always run, even after a stop. A step whose placeholders can't resolve (its capture
+    /// never happened, so nothing was created) is skipped and logged.
+    async fn cleanup(
+        &mut self,
+        test: &TestFile,
+        b: &Bindings,
+        session: u32,
+        obs: &mut Observed,
+        cfg: &mut RunConfig<'_>,
+    ) -> Result<(), Halt> {
+        for step in test.step.iter().filter(|s| s.role == StepRole::Cleanup) {
+            if b.resolve(&step.path).is_err() {
+                self.ledger
+                    .append(Kind::Cleanup, json!({"step": step.id, "skipped": "nothing to clean: capture absent"}))?;
+                continue;
+            }
+            match self.exchange(step, b, session, 0, cfg).await {
+                Ok(x) => {
+                    let ok = match &step.require {
+                        Some(req) => req.status.contains(&x.status),
+                        None => (200..300).contains(&x.status),
+                    };
+                    obs.cleanup_ok &= ok;
+                    self.ledger.append(Kind::Cleanup, json!({"step": step.id, "status": x.status, "ok": ok}))?;
+                }
+                Err(Halt::Stop(reason)) => {
+                    obs.cleanup_ok = false;
+                    self.ledger.append(Kind::Cleanup, json!({"step": step.id, "ok": false, "reason": reason}))?;
+                }
+                Err(fatal) => return Err(fatal),
+            }
+        }
+        Ok(())
+    }
+
+    fn build_intent(&self, step: &Step, b: &Bindings) -> Result<RequestIntent, Halt> {
+        let unbound =
+            |e: vf_oracle::OracleError| Halt::Stop(format!("step \"{}\": {e} (a capture didn't happen)", step.id));
+        let principal = b.resolve(&step.as_principal).map_err(unbound)?;
+        let door_id = b.resolve(&step.door).map_err(unbound)?;
+        let Some(door) = self.scope.door(&door_id) else { return stop(format!("door \"{door_id}\" not in scope")) };
+        let path = b.resolve(&step.path).map_err(unbound)?;
+        let mut url = Url::parse(&format!("{}{path}", door.base.trim_end_matches('/')))
+            .map_err(|e| Halt::Stop(format!("step \"{}\": bad URL: {e}", step.id)))?;
+        if !step.query.is_empty() {
+            let mut q = url.query_pairs_mut();
+            for (k, v) in &step.query {
+                q.append_pair(k, &b.resolve(v).map_err(unbound)?);
+            }
+        }
+        let mut intent = RequestIntent::new(step.method, url, principal, CapabilityClass::C2);
+        for (k, v) in &step.headers {
+            intent.headers.push((k.clone(), b.resolve(v).map_err(unbound)?));
+        }
+        if let Some(j) = &step.json {
+            let body = resolve_json(j, b).map_err(unbound)?;
+            intent.headers.push(("content-type".into(), "application/json".into()));
+            intent.body = Some(body.to_string().into_bytes());
+        }
+        Ok(intent)
+    }
+
+    async fn authorize(&mut self, intent: RequestIntent, cfg: &mut RunConfig<'_>) -> Result<ArmedRequest, Halt> {
+        match self.kernel.authorize(intent.clone(), Utc::now(), None) {
+            Ok(a) => Ok(a),
+            Err(Denied::NeedsApproval(digest)) => {
+                let Some(by) = cfg.approver.approve(&intent, &digest) else {
+                    return stop(format!("write not approved: {:?} {}", intent.method, intent.url));
+                };
+                self.ledger.append(
+                    Kind::Approval,
+                    json!({"digest": digest, "approved_by": by, "method": format!("{:?}", intent.method), "url": intent.url.as_str()}),
+                )?;
+                self.kernel
+                    .authorize(intent, Utc::now(), Some(&Approval::for_digest(digest, by)))
+                    .map_err(|e| Halt::Stop(format!("kernel: {e}")))
+            }
+            Err(e) => stop(format!("kernel denied the request: {e}")),
+        }
+    }
+
+    async fn exchange(
+        &mut self,
+        step: &Step,
+        b: &Bindings,
+        session: u32,
+        attempt: u32,
+        cfg: &mut RunConfig<'_>,
+    ) -> Result<Exchange, Halt> {
+        let intent = self.build_intent(step, b)?;
+        let armed = self.authorize(intent, cfg).await?;
+        let i = armed.intent();
+        let body = i.body.as_deref().unwrap_or_default();
+        self.ledger.append(
+            Kind::Request,
+            json!({
+                "step": step.id, "role": step.role, "session": session, "attempt": attempt,
+                "method": format!("{:?}", i.method), "url": i.url.as_str(), "principal": i.principal,
+                "kernel_seq": armed.seq(), "approved_by": armed.approved_by(),
+                "body_sha256": sha256_hex(body), "body_len": body.len(),
+            }),
+        )?;
+        let x = self.client.send(&armed).await.map_err(|e| Halt::Stop(format!("http: {e}")))?;
+        let content_type = x.headers.iter().find(|(k, _)| k == "content-type").map(|(_, v)| v.clone());
+        self.ledger.append(
+            Kind::Response,
+            json!({
+                "step": step.id, "status": x.status, "content_type": content_type,
+                "length": x.body.len(), "sha256": sha256_hex(x.body.as_bytes()), "truncated": x.truncated,
+            }),
+        )?;
+        Ok(x)
+    }
+
+    fn oracle(
+        &mut self,
+        step: &Step,
+        expect: &Expect,
+        x: &Exchange,
+        b: &Bindings,
+        session: u32,
+        attempt: u32,
+    ) -> Result<(bool, String), Halt> {
+        let resp = Response { status: x.status, headers: x.headers.clone(), body: x.body.clone() };
+        let o = evaluate(expect, &resp, b).map_err(|e| Halt::Stop(format!("step \"{}\": {e}", step.id)))?;
+        // Only vf-created tokens are stored in clear (PCF spec §3).
+        let token = match expect {
+            Expect::CanaryPresent { canary } | Expect::OobCallback { canary } | Expect::BrowserBeacon { canary } => {
+                b.canaries.get(canary).cloned()
+            }
+            Expect::ValuePresent { value } => b.resolve(value).ok(),
+            Expect::ExactValue { json_path, .. } => Some(json_path.clone()),
+        };
+        let e = self.ledger.append(
+            Kind::Oracle,
+            json!({
+                "step": step.id, "role": step.role, "session": session, "attempt": attempt,
+                "oracle": oracle_kind(expect), "fired": o.fired, "token": token,
+                "hits": o.body_offsets.iter().take(16).collect::<Vec<_>>(),
+            }),
+        )?;
+        Ok((o.fired, e.hash))
+    }
+
+    fn principal_tenant(&self, name: &str) -> Option<String> {
+        self.scope.principal(name).map(|p| p.tenant.clone()).filter(|t| t != "none")
+    }
+
+    async fn run_subtest(
+        &mut self,
+        sub: &TestFile,
+        candidate: &Candidate,
+        parent: &Bindings,
+        cfg: &mut RunConfig<'_>,
+    ) -> Result<SubTestRecord, Halt> {
+        let st = sub.subtest.as_ref().expect("checked in run()");
+        let mut rec = SubTestRecord {
+            id: sub.test.id.clone(),
+            origin: Origin::Library { name: sub.test.id.clone(), version: "v0".into() },
+            kind: st.kind,
+            limitation: st.limitation,
+            status: SubTestStatus::NotRun { reason: String::new() },
+        };
+        let not_run = |mut rec: SubTestRecord, reason: String| {
+            rec.status = SubTestStatus::NotRun { reason };
+            rec
+        };
+        if st.kind == SubTestKind::IntentLookup {
+            return Ok(not_run(rec, "intent lookups arrive with Intent Mining (Phase 4)".into()));
+        }
+        // Bind from the sub-test's own values, then the parent's values and captures, then built-ins.
+        let mut values = BTreeMap::new();
+        for (name, p) in &sub.params {
+            let v = match &p.value {
+                Some(v) => Some(value_string(v)),
+                None => parent.values.get(name).cloned().or_else(|| match name.as_str() {
+                    "owner_tenant" => self.principal_tenant(&candidate.asset.owner),
+                    "attacker_tenant" => self.principal_tenant(&candidate.attacker.principal),
+                    _ => None,
+                }),
+            };
+            match v {
+                Some(v) => {
+                    values.insert(name.clone(), v);
+                }
+                None => return Ok(not_run(rec, format!("parameter \"{name}\" couldn't be bound from the parent"))),
+            }
+        }
+        let b = Bindings { canaries: self.canaries(sub, &values, &format!("{}-sub", cfg.run_nonce), cfg), values };
+        let want_fired = st.confirmed_if == Some(FiredCondition::Fired);
+        let mut all_match = true;
+        for step in &sub.step {
+            let x = match self.exchange(step, &b, 0, 0, cfg).await {
+                Ok(x) => x,
+                Err(Halt::Stop(reason)) => return Ok(not_run(rec, reason)),
+                Err(fatal) => return Err(fatal),
+            };
+            if let Some(req) = &step.require
+                && !req.status.contains(&x.status)
+            {
+                return Ok(not_run(rec, format!("precondition failed in \"{}\": got {}", step.id, x.status)));
+            }
+            if let Some(expect) = &step.expect {
+                match self.oracle(step, expect, &x, &b, 0, 0) {
+                    Ok((fired, _)) => all_match &= fired == want_fired,
+                    Err(Halt::Stop(reason)) => return Ok(not_run(rec, reason)),
+                    Err(fatal) => return Err(fatal),
+                }
+            }
+        }
+        let result = if all_match { SubTestResult::Confirmed } else { SubTestResult::RuledOut };
+        let e = self.ledger.append(
+            Kind::Subtest,
+            json!({"id": rec.id, "limitation": rec.limitation, "result": result, "origin": "library"}),
+        )?;
+        rec.status = SubTestStatus::Executed { result, ledger_ref: e.hash };
+        Ok(rec)
+    }
+
+    /// Library v0 sub-tests that read the signed scope: same organization, feature state.
+    fn standard_subtests(&mut self, c: &Candidate) -> Result<Vec<SubTestRecord>, ExecError> {
+        let mut out = Vec::new();
+        let lib = || Origin::Library { name: "std".into(), version: "v0".into() };
+        if c.attacker.kind == AttackerKind::OtherTenant {
+            let (a, o) = (self.principal_tenant(&c.attacker.principal), self.principal_tenant(&c.asset.owner));
+            out.push(match (a, o) {
+                (Some(a), Some(o)) => {
+                    let result = if a == o { SubTestResult::Confirmed } else { SubTestResult::RuledOut };
+                    let e = self.ledger.append(
+                        Kind::Subtest,
+                        json!({"id": "std.same-organization", "attacker_tenant": a, "owner_tenant": o, "result": result}),
+                    )?;
+                    SubTestRecord {
+                        id: "std.same-organization".into(),
+                        origin: lib(),
+                        kind: SubTestKind::PreconditionProbe,
+                        limitation: Limitation::SameOrganization,
+                        status: SubTestStatus::Executed { result, ledger_ref: e.hash },
+                    }
+                }
+                _ => SubTestRecord {
+                    id: "std.same-organization".into(),
+                    origin: lib(),
+                    kind: SubTestKind::PreconditionProbe,
+                    limitation: Limitation::SameOrganization,
+                    status: SubTestStatus::NotRun { reason: "attacker or owner tenant unknown".into() },
+                },
+            });
+        }
+        if let Some(feature) = &c.control {
+            let state = self
+                .principal_tenant(&c.asset.owner)
+                .and_then(|t| self.scope.account(&t).and_then(|a| a.features.get(feature).copied()));
+            let status = match state {
+                Some(FeatureState::Enabled) | Some(FeatureState::Disabled) => {
+                    let result = if state == Some(FeatureState::Enabled) {
+                        SubTestResult::RuledOut
+                    } else {
+                        SubTestResult::Confirmed
+                    };
+                    let e = self.ledger.append(
+                        Kind::Subtest,
+                        json!({"id": "std.feature-state", "feature": feature, "result": result}),
+                    )?;
+                    SubTestStatus::Executed { result, ledger_ref: e.hash }
+                }
+                _ => SubTestStatus::NotRun { reason: format!("feature \"{feature}\" state is unknown in the scope") },
+            };
+            out.push(SubTestRecord {
+                id: "std.feature-state".into(),
+                origin: lib(),
+                kind: SubTestKind::PreconditionProbe,
+                limitation: Limitation::FeatureNotEnabled,
+                status,
+            });
+        }
+        Ok(out)
+    }
+
+    fn evidence(
+        &self,
+        test: &TestFile,
+        candidate: Candidate,
+        obs: Observed,
+        cfg: &RunConfig<'_>,
+    ) -> Result<EvidenceSet, ExecError> {
+        let missing = |role: &str| ExecError::Config(format!("{}: no {role} oracle was evaluated", test.test.id));
+        let baseline_all = !obs.baseline_failed && obs.baseline.fired > 0;
+        let oracles = Oracles {
+            baseline: obs.baseline.result(baseline_all).ok_or_else(|| missing("baseline"))?,
+            crossing: obs.crossing.result(obs.crossing.fired > 0).ok_or_else(|| missing("crossing"))?,
+            negative_control: obs.negative.result(obs.negative.fired > 0).ok_or_else(|| missing("negative_control"))?,
+        };
+        let declared = test.impact.as_ref().ok_or_else(|| missing("impact"))?;
+        // `high` needs a breadth step that fired (DSL spec §9).
+        let cap = |e: Effect| if e == Effect::High && !obs.breadth_fired { Effect::Low } else { e };
+        let impact = Impact {
+            level: match declared.level {
+                vf_core::dsl::DeclaredLevel::Observed => ImpactLevel::Observed,
+                vf_core::dsl::DeclaredLevel::Inferred => ImpactLevel::Inferred,
+            },
+            confidentiality: cap(declared.confidentiality),
+            integrity: cap(declared.integrity),
+            availability: cap(declared.availability),
+            subsequent: Cia {
+                confidentiality: cap(declared.subsequent.confidentiality),
+                integrity: cap(declared.subsequent.integrity),
+                availability: cap(declared.subsequent.availability),
+            },
+        };
+        let lineage = self
+            .scope
+            .principal(&candidate.attacker.principal)
+            .map(|p| CredentialUse {
+                principal: p.name.clone(),
+                principal_role: p.role.clone(),
+                created_by: p.lineage.created_by.clone(),
+                creator_role: p.lineage.authority.clone(),
+            })
+            .into_iter()
+            .collect();
+        let mut intent: Vec<IntentSignal> = obs
+            .intent_doors
+            .into_iter()
+            .map(|(door, fired)| IntentSignal::StrictestDoor { door, denied: !fired })
+            .collect();
+        if self.scope.scope.environment == vf_core::scope::Environment::Lab
+            && let Some(intended) = cfg.lab_intent
+        {
+            intent.push(IntentSignal::LabGroundTruth { intended });
+        }
+        let has_cleanup_steps = test.step.iter().any(|s| s.role == StepRole::Cleanup);
+        Ok(EvidenceSet {
+            format: vf_core::evidence::FORMAT.into(),
+            scope_id: self.scope.scope.id.clone(),
+            environment: self.scope.scope.environment,
+            subtest_library: LibraryVersion::V0,
+            candidate,
+            scope_check: ScopeCheck { all_requests_in_scope: true, classes_allowed: true },
+            lineage,
+            oracles,
+            impact,
+            replay: ReplayEvidence {
+                clean_session_runs: obs.crossing.sessions_fired,
+                attempts: obs.crossing.evaluations,
+                successes: obs.crossing.fired,
+                timing_window_required: test.replay.timing_window_required,
+            },
+            intent,
+            subtests: obs.subtests,
+            open_questions: Vec::new(),
+            cleanup: Cleanup {
+                verified: obs.cleanup_ok && (!obs.wrote || has_cleanup_steps),
+                credentials_obtained: false,
+                credentials_rotated: false,
+            },
+            ledger_refs: obs.ledger_refs,
+        })
+    }
+}
+
+fn base_values(test: &TestFile) -> BTreeMap<String, String> {
+    test.params.iter().filter_map(|(k, p)| p.value.as_ref().map(|v| (k.clone(), value_string(v)))).collect()
+}
+
+fn resolve_json(v: &Value, b: &Bindings) -> Result<Value, vf_oracle::OracleError> {
+    Ok(match v {
+        Value::String(s) => Value::String(b.resolve(s)?),
+        Value::Array(a) => Value::Array(a.iter().map(|x| resolve_json(x, b)).collect::<Result<_, _>>()?),
+        Value::Object(o) => {
+            Value::Object(o.iter().map(|(k, x)| Ok((k.clone(), resolve_json(x, b)?))).collect::<Result<_, _>>()?)
+        }
+        other => other.clone(),
+    })
+}
+
+/// Captures from a JSON response. A missing path just isn't captured; using it later stops the run.
+fn capture(step: &Step, x: &Exchange, b: &mut Bindings) {
+    if step.capture.is_empty() {
+        return;
+    }
+    let Ok(doc) = serde_json::from_str::<Value>(&x.body) else { return };
+    for (name, path) in &step.capture {
+        if let Some(v) = vf_core::jsonpath::parse(path).and_then(|p| vf_core::jsonpath::get(&doc, &p).cloned()) {
+            b.values.insert(name.clone(), value_string(&v));
+        }
+    }
+}

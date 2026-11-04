@@ -19,7 +19,7 @@ claimed = "read:invoice@{owner}"
 owner = { type = "principal" }
 attacker = { type = "principal" }
 invoice_id = { type = "string" }
-tenant = { type = "string" }
+owner_tenant = { type = "string" }
 portal = { type = "door", value = "pay-portal" }
 
 [[step]]
@@ -28,7 +28,7 @@ role = "probe"
 as = "{attacker}"
 door = "{portal}"
 method = "GET"
-path = "/{tenant}/invoices"
+path = "/{owner_tenant}/invoices"
 expect = { oracle = "value_present", value = "{invoice_id}" }
 
 [subtest]

@@ -1,11 +1,424 @@
-//! `vf-http`: the only HTTP client vf engines use. **Phase 1.**
+//! `vf-http`: the only HTTP client vf engines use.
 //!
-//! It will accept nothing but a `vf_policy::ArmedRequest`, so a request that the kernel didn't authorize
-//! can't be expressed. Responsibilities when built:
-//!
-//! - inject the principal's credentials from the vault (the test and the model never see them);
-//! - re-check scope after DNS resolution (`vf_policy::check_resolved_ip`) and on every redirect hop;
-//! - enforce the kernel's rate limit and halt on error spikes;
-//! - write request and response entries to the ledger (`vf-ledger`), with response bodies redacted.
-//!
-//! Deliberately empty in Phase 0: the contract it implements is in `docs/specs/`.
+//! - It accepts nothing but a [`vf_policy::ArmedRequest`], so a request the kernel didn't authorize can't
+//!   be expressed.
+//! - It injects the principal's credentials from a [`Vault`]. Tests and models never see them.
+//! - Every hostname is resolved by vf itself and every address is checked with
+//!   [`vf_policy::check_resolved_ip`] before connecting; the connection is pinned to the checked address.
+//! - Redirects are never followed: a 3xx is the response. (So there's no redirect hop to re-check.)
+//! - It enforces the scope's request rate and halts when the 5xx rate spikes.
+//! - It ignores proxy environment variables: target traffic goes straight to the checked address.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::net::{IpAddr, SocketAddr};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde::Deserialize;
+use tokio::time::Instant;
+use vf_core::dsl::Method;
+use vf_core::scope::{AuthKind, Environment, ScopeFile};
+use vf_policy::{ArmedRequest, check_resolved_ip};
+
+/// Response bodies larger than this are cut off (and the cut is recorded).
+pub const MAX_BODY: usize = 5 * 1024 * 1024;
+
+// ---------------- vault ----------------
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum Credential {
+    Bearer(String),
+    Cookie(String),
+    Basic { user: String, password: String },
+}
+
+impl std::fmt::Debug for Credential {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Bearer(_) => "Bearer(<redacted>)",
+            Self::Cookie(_) => "Cookie(<redacted>)",
+            Self::Basic { .. } => "Basic(<redacted>)",
+        })
+    }
+}
+
+/// Where credentials come from. Phase 1 has a file vault; the OS keychain comes next.
+pub trait Vault: Send + Sync {
+    fn credential(&self, vault_ref: &str) -> Option<Credential>;
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum VaultError {
+    #[error("vault {0}: {1}")]
+    Io(String, std::io::Error),
+    #[error("vault {0} is readable by other users; chmod 600 it (only lab vaults are exempt)")]
+    Permissions(String),
+    #[error("vault {0}: {1}")]
+    Parse(String, String),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VaultFile {
+    format: String,
+    #[serde(default)]
+    credential: BTreeMap<String, VaultEntry>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VaultEntry {
+    bearer: Option<String>,
+    cookie: Option<String>,
+    basic_user: Option<String>,
+    basic_password: Option<String>,
+}
+
+/// A TOML file mapping `vf://<scope>/<principal>` to a credential:
+///
+/// ```toml
+/// format = "vf.vault/1"
+/// [credential."vf://twinlab-vuln/A_member"]
+/// bearer = "…"
+/// ```
+///
+/// It must be mode 0600 unless the scope is a `lab` scope (lab tokens aren't secrets).
+pub struct FileVault {
+    entries: BTreeMap<String, Credential>,
+}
+
+impl FileVault {
+    pub fn load(path: &Path, env: Environment) -> Result<Self, VaultError> {
+        let name = path.display().to_string();
+        #[cfg(unix)]
+        if env == Environment::Authorized {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(path).map_err(|e| VaultError::Io(name.clone(), e))?.permissions().mode();
+            if mode & 0o077 != 0 {
+                return Err(VaultError::Permissions(name));
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = env;
+        let text = std::fs::read_to_string(path).map_err(|e| VaultError::Io(name.clone(), e))?;
+        Self::parse(&text).map_err(|e| VaultError::Parse(name, e))
+    }
+
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let f: VaultFile = toml::from_str(text).map_err(|e| e.to_string())?;
+        if f.format != "vf.vault/1" {
+            return Err(format!("expected format \"vf.vault/1\", got \"{}\"", f.format));
+        }
+        let mut entries = BTreeMap::new();
+        for (r, e) in f.credential {
+            let c = match (e.bearer, e.cookie, e.basic_user, e.basic_password) {
+                (Some(b), None, None, None) => Credential::Bearer(b),
+                (None, Some(c), None, None) => Credential::Cookie(c),
+                (None, None, Some(user), Some(password)) => Credential::Basic { user, password },
+                _ => return Err(format!("{r}: give exactly one of bearer, cookie, or basic_user + basic_password")),
+            };
+            entries.insert(r, c);
+        }
+        Ok(Self { entries })
+    }
+}
+
+impl Vault for FileVault {
+    fn credential(&self, vault_ref: &str) -> Option<Credential> {
+        self.entries.get(vault_ref).cloned()
+    }
+}
+
+// ---------------- DNS ----------------
+
+/// Resolves with the system resolver, then refuses the whole lookup if **any** address is disallowed,
+/// so a name can't mix an allowed and a forbidden address.
+struct CheckedResolver {
+    env: Environment,
+}
+
+impl reqwest::dns::Resolve for CheckedResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let env = self.env;
+        let host = name.as_str().to_string();
+        Box::pin(async move {
+            let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 0)).await?.collect();
+            if addrs.is_empty() {
+                return Err(format!("{host} did not resolve").into());
+            }
+            for a in &addrs {
+                check_resolved_ip(a.ip(), env).map_err(|e| format!("{host}: {e}"))?;
+            }
+            Ok(Box::new(addrs.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
+// ---------------- client ----------------
+
+#[derive(Debug, thiserror::Error)]
+pub enum HttpError {
+    #[error("{0}")]
+    Denied(#[from] vf_policy::Denied),
+    #[error("no credential in the vault for {0}")]
+    NoCredential(String),
+    #[error("principal {0} is not in the scope")]
+    UnknownPrincipal(String),
+    #[error("halted: {errors} of the last {window} responses were 5xx (limit {limit})")]
+    Halted { errors: usize, window: usize, limit: f64 },
+    #[error("transport: {0}")]
+    Transport(String),
+}
+
+/// What came back. The body is kept in memory for the oracles; the ledger stores it redacted.
+#[derive(Debug, Clone)]
+pub struct Exchange {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: String,
+    pub truncated: bool,
+}
+
+const ERROR_WINDOW: usize = 50;
+const MIN_WINDOW_FOR_HALT: usize = 10;
+
+pub struct Client {
+    http: reqwest::Client,
+    scope: ScopeFile,
+    vault: Arc<dyn Vault>,
+    min_interval: Duration,
+    last_sent: Option<Instant>,
+    recent_5xx: VecDeque<bool>,
+    halted: bool,
+}
+
+impl Client {
+    pub fn new(scope: ScopeFile, vault: Arc<dyn Vault>) -> Result<Self, HttpError> {
+        let env = scope.scope.environment;
+        let http = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(30))
+            .dns_resolver(Arc::new(CheckedResolver { env }))
+            .user_agent(concat!("vf/", env!("CARGO_PKG_VERSION"), " (authorized testing)"))
+            .build()
+            .map_err(|e| HttpError::Transport(e.to_string()))?;
+        let rps = scope.limits.requests_per_second;
+        Ok(Self {
+            http,
+            min_interval: Duration::from_secs_f64(1.0 / rps),
+            scope,
+            vault,
+            last_sent: None,
+            recent_5xx: VecDeque::new(),
+            halted: false,
+        })
+    }
+
+    fn credential_for(&self, principal: &str) -> Result<Option<Credential>, HttpError> {
+        if principal == "anonymous" {
+            return Ok(None);
+        }
+        let p = self.scope.principal(principal).ok_or_else(|| HttpError::UnknownPrincipal(principal.into()))?;
+        if p.auth.kind == AuthKind::None {
+            return Ok(None);
+        }
+        let r = p.auth.vault_ref.as_deref().unwrap_or_default();
+        self.vault.credential(r).map(Some).ok_or_else(|| HttpError::NoCredential(r.into()))
+    }
+
+    /// Send one kernel-authorized request.
+    pub async fn send(&mut self, req: &ArmedRequest) -> Result<Exchange, HttpError> {
+        if self.halted {
+            return Err(self.halt_error());
+        }
+        let intent = req.intent();
+        // IP-literal hosts never reach the resolver, so check them here.
+        if let Some(url::Host::Ipv4(_) | url::Host::Ipv6(_)) = intent.url.host() {
+            let ip: IpAddr = intent
+                .url
+                .host_str()
+                .unwrap_or_default()
+                .trim_matches(['[', ']'])
+                .parse()
+                .map_err(|_| HttpError::Transport("unparsable IP host".into()))?;
+            check_resolved_ip(ip, self.scope.scope.environment)?;
+        }
+        let cred = self.credential_for(&intent.principal)?;
+
+        if let Some(last) = self.last_sent {
+            let next = last + self.min_interval;
+            if Instant::now() < next {
+                tokio::time::sleep_until(next).await;
+            }
+        }
+        self.last_sent = Some(Instant::now());
+
+        let method = match intent.method {
+            Method::Get => reqwest::Method::GET,
+            Method::Head => reqwest::Method::HEAD,
+            Method::Post => reqwest::Method::POST,
+            Method::Put => reqwest::Method::PUT,
+            Method::Patch => reqwest::Method::PATCH,
+            Method::Delete => reqwest::Method::DELETE,
+        };
+        let mut rb = self.http.request(method, intent.url.clone());
+        for (k, v) in &intent.headers {
+            rb = rb.header(k, v);
+        }
+        rb = match cred {
+            None => rb,
+            Some(Credential::Bearer(t)) => rb.bearer_auth(t),
+            Some(Credential::Cookie(c)) => rb.header(reqwest::header::COOKIE, c),
+            Some(Credential::Basic { user, password }) => rb.basic_auth(user, Some(password)),
+        };
+        if let Some(b) = &intent.body {
+            rb = rb.body(b.clone());
+        }
+        let resp = rb.send().await.map_err(|e| HttpError::Transport(e.to_string()))?;
+        let status = resp.status().as_u16();
+        let headers = resp
+            .headers()
+            .iter()
+            .map(|(k, v)| (k.as_str().to_string(), String::from_utf8_lossy(v.as_bytes()).into_owned()))
+            .collect();
+        let bytes = resp.bytes().await.map_err(|e| HttpError::Transport(e.to_string()))?;
+        let truncated = bytes.len() > MAX_BODY;
+        let body = String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_BODY)]).into_owned();
+
+        self.record_status(status);
+        Ok(Exchange { status, headers, body, truncated })
+    }
+
+    fn record_status(&mut self, status: u16) {
+        self.recent_5xx.push_back(status >= 500);
+        if self.recent_5xx.len() > ERROR_WINDOW {
+            self.recent_5xx.pop_front();
+        }
+        let errors = self.recent_5xx.iter().filter(|e| **e).count();
+        let n = self.recent_5xx.len();
+        if n >= MIN_WINDOW_FOR_HALT && errors as f64 / n as f64 > self.scope.limits.halt_on_error_rate {
+            self.halted = true;
+        }
+    }
+
+    fn halt_error(&self) -> HttpError {
+        HttpError::Halted {
+            errors: self.recent_5xx.iter().filter(|e| **e).count(),
+            window: self.recent_5xx.len(),
+            limit: self.scope.limits.halt_on_error_rate,
+        }
+    }
+
+    pub fn is_halted(&self) -> bool {
+        self.halted
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::Router;
+    use axum::http::{HeaderMap, StatusCode};
+    use axum::routing::get;
+    use chrono::Utc;
+    use vf_core::scope::CapabilityClass;
+    use vf_policy::{Kernel, RequestIntent};
+
+    const SCOPE: &str = include_str!("../../../docs/specs/examples/scope.lab.toml");
+
+    /// Echoes the Authorization header; /boom returns 500; /redirect returns 302.
+    async fn serve() -> u16 {
+        let app = Router::new()
+            .route(
+                "/api/v1/echo",
+                get(|h: HeaderMap| async move {
+                    h.get("authorization").map(|v| v.to_str().unwrap().to_string()).unwrap_or("none".into())
+                }),
+            )
+            .route("/api/v1/boom", get(|| async { StatusCode::INTERNAL_SERVER_ERROR }))
+            .route(
+                "/api/v1/redirect",
+                get(|| async { (StatusCode::FOUND, [("location", "http://169.254.169.254/latest")]) }),
+            );
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        port
+    }
+
+    fn setup(port: u16, extra_scope: &str) -> (Kernel, Client) {
+        let text = SCOPE.replace("8081", &port.to_string()) + extra_scope;
+        let mut scope = ScopeFile::load(&text).unwrap();
+        scope.limits.requests_per_second = 1000.0;
+        let vault = FileVault::parse(
+            "format = \"vf.vault/1\"\n[credential.\"vf://twinlab-vuln/A_member\"]\nbearer = \"lab-A_member\"\n",
+        )
+        .unwrap();
+        let mut k = Kernel::new(scope.clone());
+        k.arm(Utc::now(), 1).unwrap();
+        (k, Client::new(scope, Arc::new(vault)).unwrap())
+    }
+
+    fn intent(port: u16, path: &str, who: &str) -> RequestIntent {
+        let url = url::Url::parse(&format!("http://127.0.0.1:{port}{path}")).unwrap();
+        RequestIntent::new(Method::Get, url, who, CapabilityClass::C2)
+    }
+
+    #[tokio::test]
+    async fn injects_credentials_only_for_the_named_principal() {
+        let port = serve().await;
+        let (mut k, mut c) = setup(port, "");
+        let r = k.authorize(intent(port, "/api/v1/echo", "A_member"), Utc::now(), None).unwrap();
+        assert_eq!(c.send(&r).await.unwrap().body, "Bearer lab-A_member");
+        let r = k.authorize(intent(port, "/api/v1/echo", "anonymous"), Utc::now(), None).unwrap();
+        assert_eq!(c.send(&r).await.unwrap().body, "none");
+        let r = k.authorize(intent(port, "/api/v1/echo", "B_member"), Utc::now(), None).unwrap();
+        assert!(matches!(c.send(&r).await, Err(HttpError::NoCredential(_))), "no vault entry, no request");
+    }
+
+    #[tokio::test]
+    async fn redirects_are_not_followed() {
+        let port = serve().await;
+        let (mut k, mut c) = setup(port, "");
+        let r = k.authorize(intent(port, "/api/v1/redirect", "anonymous"), Utc::now(), None).unwrap();
+        let x = c.send(&r).await.unwrap();
+        assert_eq!(x.status, 302, "the redirect to the metadata address is returned, not followed");
+    }
+
+    #[tokio::test]
+    async fn halts_when_5xx_spike() {
+        let port = serve().await;
+        let (mut k, mut c) = setup(port, "");
+        let mut halted = false;
+        for _ in 0..20 {
+            let r = k.authorize(intent(port, "/api/v1/boom", "anonymous"), Utc::now(), None).unwrap();
+            if let Err(HttpError::Halted { .. }) = c.send(&r).await {
+                halted = true;
+                break;
+            }
+        }
+        assert!(halted && c.is_halted());
+    }
+
+    #[tokio::test]
+    async fn resolver_refuses_forbidden_addresses() {
+        let r = CheckedResolver { env: Environment::Authorized };
+        let name: reqwest::dns::Name = "localhost".parse().unwrap();
+        let res = reqwest::dns::Resolve::resolve(&r, name).await;
+        assert!(res.is_err(), "localhost resolves to loopback, forbidden under an authorized scope");
+    }
+
+    #[test]
+    fn vault_parsing_and_redacted_debug() {
+        let v = FileVault::parse("format = \"vf.vault/1\"\n[credential.\"vf://s/a\"]\nbearer = \"secret-token\"\n")
+            .unwrap();
+        let c = v.credential("vf://s/a").unwrap();
+        assert!(!format!("{c:?}").contains("secret-token"));
+        assert!(
+            FileVault::parse("format = \"vf.vault/1\"\n[credential.\"vf://s/a\"]\nbearer = \"x\"\ncookie = \"y\"\n")
+                .is_err()
+        );
+    }
+}

@@ -50,7 +50,7 @@ attacker = { type = "principal", value = "B_member" }
 api      = { type = "door",      value = "invoices-rest" }
 ```
 
-Types: `principal`, `door`, `string`, `integer`. A `template` leaves `value` out, and binding fills it from the Asset Graph and scope. A `subtest` may leave values out too; they're bound from the parent candidate when it runs. A `test` must bind every parameter. `anonymous` is a built-in principal and needs no parameter.
+Types: `principal`, `door`, `string`, `integer`. A `template` leaves `value` out, and binding fills it from the Asset Graph and scope. A `subtest` may leave values out too; they're bound from the parent candidate when it runs: first from the parent's parameters and captures with the same name, then from the built-ins `owner_tenant` and `attacker_tenant` (the tenants of the candidate's asset owner and attacker, from the scope). A `test` must bind every parameter. `anonymous` is a built-in principal and needs no parameter.
 
 ## 5. Placeholders
 
