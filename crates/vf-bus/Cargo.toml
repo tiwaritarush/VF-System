@@ -21,12 +21,12 @@ hex.workspace = true
 url.workspace = true
 chrono.workspace = true
 thiserror.workspace = true
+axum.workspace = true
+tokio.workspace = true
 
 [dev-dependencies]
 twinlab.workspace = true
 reqwest = { workspace = true, features = ["json"] }
-tokio.workspace = true
-axum.workspace = true
 
 [lints]
 workspace = true

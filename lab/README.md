@@ -55,6 +55,18 @@ One vf test per scenario, four ID-source sub-tests, a lab scope and `suite.toml`
 
 Every write in the suite is auto-approved with `--approve lab`, which `vf` refuses for any non-lab scope. Without it, `vf run` asks on the terminal for each write.
 
+### Browsing the twins through vf
+
+```bash
+./lab/lab.sh prepare
+```
+
+```bash
+target/release/vf bus proxy --listen 127.0.0.1:8899 --scope lab/.data/scope.vulnerable.toml --trusted lab/.data/trusted --vault lab/.data/lab.vault.toml
+```
+
+Set `127.0.0.1:8899` as the HTTP proxy in a separate browser profile. Requests are recorded only when they're in scope and carry a test account's credential (`Bearer lab-<name>`); everything else gets a 403 from the proxy. Then `vf bus list`, `vf bus show <id>` and `vf bus replay <id> --as B_member` work on what you recorded. HTTPS interception isn't enabled yet; the twins are plain HTTP.
+
 ### How "differ only by the fix" is checked
 
 `cargo test -p twinlab`:

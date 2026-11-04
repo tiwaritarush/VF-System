@@ -176,7 +176,10 @@ pub enum HttpError {
 pub struct Exchange {
     pub status: u16,
     pub headers: Vec<(String, String)>,
+    /// The body as text (lossy UTF-8), for the oracles.
     pub body: String,
+    /// The body as received, up to `MAX_BODY`.
+    pub bytes: Vec<u8>,
     pub truncated: bool,
 }
 
@@ -285,10 +288,11 @@ impl Client {
             .collect();
         let bytes = resp.bytes().await.map_err(|e| HttpError::Transport(e.to_string()))?;
         let truncated = bytes.len() > MAX_BODY;
-        let body = String::from_utf8_lossy(&bytes[..bytes.len().min(MAX_BODY)]).into_owned();
+        let kept = bytes[..bytes.len().min(MAX_BODY)].to_vec();
+        let body = String::from_utf8_lossy(&kept).into_owned();
 
         self.record_status(status);
-        Ok(Exchange { status, headers, body, truncated })
+        Ok(Exchange { status, headers, body, bytes: kept, truncated })
     }
 
     fn record_status(&mut self, status: u16) {

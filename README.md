@@ -26,9 +26,9 @@ The verifier runs end to end: a DSL test goes through the kernel and the HTTP cl
 
 Every run also writes an **episode** (`vf.episode/1`: context features, options, choice, propensity, outcome tied to its ledger entry, cost): what the Brain will learn from.
 
-The **Traffic Bus core** is in: an HTTP history indexed by principal, door, resource, template and parameter; HAR import that attributes each request to a principal by matching its credential against the vault and then drops the credential; and `replay` / `strip_auth` / `mutate` through the kernel. A replay comparison is a lead, never a finding.
+The **Traffic Bus core** is in: an HTTP history indexed by principal, door, resource, template and parameter; HAR import that attributes each request to a principal by matching its credential against the vault and then drops the credential; and `replay` / `strip_auth` / `mutate` through the kernel. A replay comparison is a lead, never a finding. A **recording proxy** (`vf bus proxy`) takes a browser you drive by hand: in-scope requests from test accounts go through the kernel and into history; out-of-scope requests and credentials that match no test principal are blocked.
 
-Still to build for Phase 1: the recording proxy for a manually driven browser, the durable job queue, and the OS keychain vault. The rest of the exit check, "known lab BOLAs verified" on crAPI, VAmPI and Juice Shop, needs DSL tests for those apps.
+Still to build for Phase 1: HTTPS interception in the proxy (HTTP works today), the durable job queue, and the OS keychain vault. The rest of the exit check, "known lab BOLAs verified" on crAPI, VAmPI and Juice Shop, needs DSL tests for those apps.
 
 ## Layout
 

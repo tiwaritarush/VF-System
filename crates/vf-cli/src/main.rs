@@ -234,6 +234,16 @@ enum BusCmd {
         #[arg(long, default_value = ".vf/history.sqlite")]
         db: PathBuf,
     },
+    /// Run the recording proxy for a browser you drive by hand (HTTP). In-scope requests from test
+    /// accounts go through the kernel and into history; everything else is blocked.
+    Proxy {
+        #[arg(long, default_value = "127.0.0.1:8899")]
+        listen: String,
+        #[arg(long, default_value = ".vf/history.sqlite")]
+        db: PathBuf,
+        #[command(flatten)]
+        target: Target,
+    },
     /// Replay an exchange as another principal (or `anonymous`), optionally mutated. Prints a lead,
     /// never a finding.
     Replay {
@@ -329,6 +339,38 @@ fn bus(cmd: BusCmd) -> Result<String, Fail> {
             out.push_str(&format!("  < {} ({} bytes, sha256 {})\n", x.status, x.resp_body.len(), x.resp_sha256));
             out.push_str(&String::from_utf8_lossy(&x.resp_body[..x.resp_body.len().min(2000)]));
             Ok(out)
+        }
+        BusCmd::Proxy { listen, db, target } => {
+            let l = live(&target)?;
+            let scope = l.kernel.scope().clone();
+            let vault: std::sync::Arc<dyn vf_http::Vault> = std::sync::Arc::new(
+                vf_http::FileVault::load(&target.vault, scope.scope.environment).map_err(|e| Fail(e.to_string(), 1))?,
+            );
+            let state = std::sync::Arc::new(tokio::sync::Mutex::new(vf_bus::proxy::ProxyState {
+                kernel: l.kernel,
+                client: l.client,
+                ledger: l.ledger,
+                history: open_history(&db)?,
+                scope,
+                vault,
+            }));
+            let ledger_path = l.ledger_path.clone();
+            runtime()?.block_on(async move {
+                let listener =
+                    tokio::net::TcpListener::bind(&listen).await.map_err(|e| Fail(format!("{listen}: {e}"), 2))?;
+                eprintln!(
+                    "vf proxy on http://{listen} (HTTP only). Recording to {} and {}. Ctrl-C to stop.",
+                    db.display(),
+                    ledger_path.display()
+                );
+                axum::serve(listener, vf_bus::proxy::router(state))
+                    .with_graceful_shutdown(async {
+                        let _ = tokio::signal::ctrl_c().await;
+                    })
+                    .await
+                    .map_err(|e| Fail(e.to_string(), 2))
+            })?;
+            Ok("proxy stopped".into())
         }
         BusCmd::Replay { id, as_principal, queries, bodies, db, target } => {
             let mut mutations = Vec::new();
