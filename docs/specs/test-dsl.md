@@ -50,7 +50,7 @@ attacker = { type = "principal", value = "B_member" }
 api      = { type = "door",      value = "invoices-rest" }
 ```
 
-Types: `principal`, `door`, `string`, `integer`. A `template` leaves `value` out, and binding fills it from the Asset Graph and scope. A `subtest` may leave values out too; they're bound from the parent candidate when it runs: first from the parent's parameters and captures with the same name, then from the built-ins `owner_tenant` and `attacker_tenant` (the tenants of the candidate's asset owner and attacker, from the scope). A `test` must bind every parameter. `anonymous` is a built-in principal and needs no parameter.
+Types: `principal`, `door`, `string`, `integer`. A `template` leaves `value` out, and binding fills it from the Asset Graph and scope. A `subtest` may leave values out too; they're bound from the parent candidate when it runs: first from the parent's parameters and captures with the same name, then from the built-ins `owner_tenant` and `attacker_tenant` (the tenants of the candidate's asset owner and attacker, from the scope). A sub-test parameter's `value` may itself hold placeholders resolved against the parent, e.g. `value = "{canary:title}"` for an ID the parent planted as a canary. A `test` must bind every parameter. `anonymous` is a built-in principal and needs no parameter.
 
 ## 5. Placeholders
 
@@ -72,7 +72,7 @@ Types: `principal`, `door`, `string`, `integer`. A `template` leaves `value` out
 | `query` | table of string | Optional |
 | `headers` | table of string | Optional. `authorization`, `cookie`, `host` and `proxy-*` are rejected |
 | `json` | any TOML/JSON value | Optional request body |
-| `write` | bool | **Required `true`** for `POST`, `PUT`, `PATCH`, `DELETE`. The kernel asks for per-action approval |
+| `write` | bool | **Required `true`** for `POST`, `PUT`, `PATCH`, `DELETE`. Also set it on a safe method that changes state anyway (an app that resets on `GET`): the kernel asks for per-action approval whenever `write` is true |
 | `capture` | table name → path | Values to capture from the JSON response. Path subset: `$.a.b`, `$.a[0].b` |
 | `require` | `{ status = [..] }` | A **precondition**, not an oracle. If it fails the run is a `Lead` (inconclusive), never a refutation and never a finding |
 | `expect` | oracle (§7) | Required for every role except `setup` and `cleanup` |
@@ -105,6 +105,7 @@ expect = { oracle = "exact_value", json_path = "$.role", equals = "admin" }
 | `canary_present` | The labeled canary appears anywhere in the response headers or body (case-insensitive) | 1 |
 | `value_present` | A captured value appears in the response body as a **whole token** (not inside a longer run of letters and digits: `1007` doesn't match `10070`) | 1 |
 | `exact_value` | The JSON value at `json_path` equals `equals` exactly | 1 |
+| `record_present` | Some JSON object in the response, at any depth, has **every** field in `fields` with exactly that value (string values may hold placeholders): `{ oracle = "record_present", fields = { username = "{canary:u}", admin = true } }` | 1 |
 | `oob_callback` | The campaign listener received a callback tagged with the canary | 2 |
 | `browser_beacon` | A real browser executed the beacon for the canary | 3 |
 

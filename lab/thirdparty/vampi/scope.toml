@@ -1,0 +1,79 @@
+# VAmPI, vulnerable instance on :5001 (vampi.sh derives the fixed-instance scope for :5002).
+# VAmPI has no organizations: each user is modeled as its own tenant, so "another user" is an
+# other-tenant attacker and the same-organization check stays meaningful.
+format = "vf.scope/1"
+
+[scope]
+id = "vampi-vuln"
+environment = "lab"
+program = "VAmPI (github.com/erev0s/VAmPI @ f16052d), local"
+valid_from = "2026-01-01T00:00:00Z"
+valid_until = "2027-12-31T23:59:59Z"
+
+[scope.authorization]
+document = "lab/thirdparty/vampi/README.md"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+granted_by = "lab owner"
+
+[[scope.in]]
+url = "http://127.0.0.1:5001/"
+
+[policy]
+allow_classes = ["C0", "C1", "C2"]
+
+[limits]
+requests_per_second = 50
+max_requests = 20000
+
+[roles]
+order = ["admin", "user"]
+
+[[principal]]
+name = "anonymous"
+tenant = "none"
+role = "anonymous"
+attacker_roles = ["anonymous"]
+auth = { kind = "none" }
+lineage = { created_by = "operator", authority = "anonymous" }
+
+[[principal]]
+name = "name1"
+tenant = "name1"
+role = "user"
+attacker_roles = ["other_tenant", "victim"]
+auth = { kind = "bearer", vault_ref = "vf://vampi-vuln/name1" }
+lineage = { created_by = "self_signup", authority = "user" }
+
+[[principal]]
+name = "name2"
+tenant = "name2"
+role = "user"
+attacker_roles = ["other_tenant", "victim"]
+auth = { kind = "bearer", vault_ref = "vf://vampi-vuln/name2" }
+lineage = { created_by = "self_signup", authority = "user" }
+
+[[principal]]
+name = "admin"
+tenant = "admin"
+role = "admin"
+attacker_roles = ["victim"]
+auth = { kind = "bearer", vault_ref = "vf://vampi-vuln/admin" }
+lineage = { created_by = "operator", authority = "admin" }
+
+[[account]]
+tenant = "name1"
+plan = "default"
+
+[[account]]
+tenant = "name2"
+plan = "default"
+
+[[account]]
+tenant = "admin"
+plan = "default"
+
+[[door]]
+id = "api"
+resource = "api"
+kind = "rest"
+base = "http://127.0.0.1:5001"

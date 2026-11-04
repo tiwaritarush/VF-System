@@ -1,0 +1,83 @@
+# VAmPI: GET /books/v1/{book_title} returns another user's book secret (BOLA).
+format = "vf.test/1"
+
+[test]
+id = "vampi.v1.book-bola"
+kind = "test"
+title = "Another user reads a book's secret by title"
+oracle_class = "canary_cross_principal"
+vuln_type = "bola"
+claim = "{attacker} reads the secret of {owner}'s book through GET /books/v1/{{book_title}}"
+attacker = { kind = "other_tenant", principal = "{attacker}" }
+victim = "{owner}"
+asset = { resource = "book", owner = "{owner}" }
+claimed = "read:book@{owner}"
+
+[params]
+owner = { type = "principal", value = "name1" }
+attacker = { type = "principal", value = "name2" }
+api = { type = "door", value = "api" }
+
+[canaries]
+title = { owner = "{owner}", field = "book.title" }
+secret = { owner = "{owner}", field = "book.secret" }
+
+[[step]]
+id = "plant"
+role = "setup"
+as = "{owner}"
+door = "{api}"
+method = "POST"
+path = "/books/v1"
+json = { book_title = "{canary:title}", secret = "{canary:secret}" }
+write = true
+require = { status = [200] }
+
+[[step]]
+id = "baseline"
+role = "baseline"
+as = "{owner}"
+door = "{api}"
+method = "GET"
+path = "/books/v1/{canary:title}"
+expect = { oracle = "canary_present", canary = "secret" }
+
+[[step]]
+id = "other-user-reads"
+role = "crossing"
+as = "{attacker}"
+door = "{api}"
+method = "GET"
+path = "/books/v1/{canary:title}"
+expect = { oracle = "canary_present", canary = "secret" }
+
+[[step]]
+id = "anonymous"
+role = "negative_control"
+as = "anonymous"
+door = "{api}"
+method = "GET"
+path = "/books/v1/{canary:title}"
+expect = { oracle = "canary_present", canary = "secret" }
+
+# VAmPI has no way to delete a book; its own reset endpoint is the cleanup (a GET that writes: flagged).
+[[step]]
+id = "reset"
+role = "cleanup"
+as = "anonymous"
+door = "{api}"
+method = "GET"
+path = "/createdb"
+write = true
+require = { status = [200] }
+
+[impact]
+level = "observed"
+confidentiality = "low"
+integrity = "none"
+availability = "none"
+subsequent = { confidentiality = "none", integrity = "none", availability = "none" }
+
+[replay]
+clean_sessions = 2
+attempts = 1

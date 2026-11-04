@@ -151,6 +151,18 @@ pub fn evaluate(expect: &Expect, resp: &Response, b: &Bindings) -> Result<Observ
             let body_offsets = find_token(&resp.body, &v);
             Ok(Observation { fired: !body_offsets.is_empty(), body_offsets })
         }
+        Expect::RecordPresent { fields } => {
+            let mut want = serde_json::Map::new();
+            for (k, v) in fields {
+                let v = match v {
+                    Value::String(s) => Value::String(b.resolve(s)?),
+                    other => other.clone(),
+                };
+                want.insert(k.clone(), v);
+            }
+            let fired = serde_json::from_str::<Value>(&resp.body).ok().is_some_and(|doc| has_record(&doc, &want));
+            Ok(Observation { fired, body_offsets: Vec::new() })
+        }
         Expect::ExactValue { json_path, equals } => {
             let path = jsonpath::parse(json_path).ok_or_else(|| OracleError::JsonPath(json_path.clone()))?;
             let fired = serde_json::from_str::<Value>(&resp.body)
@@ -161,6 +173,15 @@ pub fn evaluate(expect: &Expect, resp: &Response, b: &Bindings) -> Result<Observ
         }
         Expect::OobCallback { .. } => Err(OracleError::NotYetAvailable("oob_callback (Phase 2)")),
         Expect::BrowserBeacon { .. } => Err(OracleError::NotYetAvailable("browser_beacon (Phase 3)")),
+    }
+}
+
+/// Any object at any depth whose fields include every `(key, value)` in `want`.
+fn has_record(v: &Value, want: &serde_json::Map<String, Value>) -> bool {
+    match v {
+        Value::Object(o) => want.iter().all(|(k, w)| o.get(k) == Some(w)) || o.values().any(|x| has_record(x, want)),
+        Value::Array(a) => a.iter().any(|x| has_record(x, want)),
+        _ => false,
     }
 }
 
@@ -228,6 +249,19 @@ mod tests {
         assert!(evaluate(&x, &resp(200, r#"{"role":"admin"}"#), &b).unwrap().fired);
         assert!(!evaluate(&x, &resp(200, r#"{"role":"member"}"#), &b).unwrap().fired);
         assert!(!evaluate(&x, &resp(200, "not json"), &b).unwrap().fired);
+    }
+
+    #[test]
+    fn record_present_matches_whole_records_at_any_depth() {
+        let b = bindings();
+        let mut fields = BTreeMap::new();
+        fields.insert("username".to_string(), json!("{invoice_id}"));
+        fields.insert("admin".to_string(), json!(true));
+        let e = Expect::RecordPresent { fields };
+        let hit = r#"{"users":[{"username":"x","admin":true},{"username":"1007","admin":true}]}"#;
+        let split = r#"{"users":[{"username":"1007","admin":false},{"username":"x","admin":true}]}"#;
+        assert!(evaluate(&e, &resp(200, hit), &b).unwrap().fired);
+        assert!(!evaluate(&e, &resp(200, split), &b).unwrap().fired, "fields must be in the same record");
     }
 
     #[test]

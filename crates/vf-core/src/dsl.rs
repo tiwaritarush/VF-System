@@ -167,11 +167,27 @@ pub struct Require {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "oracle", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Expect {
-    CanaryPresent { canary: String },
-    ValuePresent { value: String },
-    ExactValue { json_path: String, equals: Value },
-    OobCallback { canary: String },
-    BrowserBeacon { canary: String },
+    CanaryPresent {
+        canary: String,
+    },
+    ValuePresent {
+        value: String,
+    },
+    ExactValue {
+        json_path: String,
+        equals: Value,
+    },
+    /// Fires if any JSON object in the response (at any depth) has every one of these field values.
+    /// String values may hold placeholders.
+    RecordPresent {
+        fields: BTreeMap<String, Value>,
+    },
+    OobCallback {
+        canary: String,
+    },
+    BrowserBeacon {
+        canary: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -459,6 +475,16 @@ impl TestFile {
                         }
                     }
                     Expect::ValuePresent { value } => self.check_placeholders(value, &known, &at("expect.value"), is),
+                    Expect::RecordPresent { fields } => {
+                        if fields.is_empty() {
+                            is.push(at("expect.fields"), "record_present needs at least one field");
+                        }
+                        for v in fields.values() {
+                            if let Value::String(s) = v {
+                                self.check_placeholders(s, &known, &at("expect.fields"), is);
+                            }
+                        }
+                    }
                     Expect::ExactValue { json_path, .. } => {
                         if jsonpath::parse(json_path).is_none() {
                             is.push(at("expect.json_path"), "outside the allowed subset ($.a.b, $.a[0].b)");

@@ -1,0 +1,38 @@
+# ID source for books: GET /books/v1 lists every book title, to anyone.
+format = "vf.test/1"
+
+[test]
+id = "lib.v0.id-source.vampi-book-list"
+kind = "subtest"
+title = "Book title listed on GET /books/v1"
+oracle_class = "canary_cross_principal"
+vuln_type = "bola"
+claim = "{attacker} can learn the title {book_title} from the book list"
+attacker = { kind = "other_tenant", principal = "{attacker}" }
+asset = { resource = "book", owner = "{owner}" }
+claimed = "read:book@{owner}"
+
+[params]
+owner = { type = "principal" }
+attacker = { type = "principal" }
+# Bound from the parent's canary.
+book_title = { type = "string", value = "{canary:title}" }
+api = { type = "door", value = "api" }
+
+[[step]]
+id = "list"
+role = "probe"
+as = "{attacker}"
+door = "{api}"
+method = "GET"
+path = "/books/v1"
+expect = { oracle = "value_present", value = "{book_title}" }
+
+[subtest]
+limitation = "id_source_unknown"
+kind = "precondition_probe"
+confirmed_if = "not_fired"
+
+[replay]
+clean_sessions = 1
+attempts = 1

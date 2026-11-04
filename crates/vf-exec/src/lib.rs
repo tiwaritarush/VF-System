@@ -94,6 +94,7 @@ fn oracle_kind(e: &Expect) -> OracleKind {
         Expect::CanaryPresent { .. } => OracleKind::CanaryPresent,
         Expect::ValuePresent { .. } => OracleKind::ValuePresent,
         Expect::ExactValue { .. } => OracleKind::ExactValue,
+        Expect::RecordPresent { .. } => OracleKind::RecordPresent,
         Expect::OobCallback { .. } => OracleKind::OobCallback,
         Expect::BrowserBeacon { .. } => OracleKind::BrowserBeacon,
     }
@@ -474,6 +475,7 @@ impl<'a> Executor<'a> {
             }
         }
         let mut intent = RequestIntent::new(step.method, url, principal, CapabilityClass::C2);
+        intent.write = step.write;
         for (k, v) in &step.headers {
             intent.headers.push((k.clone(), b.resolve(v).map_err(unbound)?));
         }
@@ -559,6 +561,7 @@ impl<'a> Executor<'a> {
             }
             Expect::ValuePresent { value } => b.resolve(value).ok(),
             Expect::ExactValue { json_path, .. } => Some(json_path.clone()),
+            Expect::RecordPresent { fields } => Some(fields.keys().cloned().collect::<Vec<_>>().join(",")),
         };
         let e = self.ledger.append(
             Kind::Oracle,
@@ -601,7 +604,10 @@ impl<'a> Executor<'a> {
         let mut values = BTreeMap::new();
         for (name, p) in &sub.params {
             let v = match &p.value {
-                Some(v) => Some(value_string(v)),
+                Some(v) => match parent.resolve(&value_string(v)) {
+                    Ok(resolved) => Some(resolved),
+                    Err(e) => return Ok(not_run(rec, format!("parameter \"{name}\": {e}"))),
+                },
                 None => parent.values.get(name).cloned().or_else(|| match name.as_str() {
                     "owner_tenant" => self.principal_tenant(&candidate.asset.owner),
                     "attacker_tenant" => self.principal_tenant(&candidate.attacker.principal),

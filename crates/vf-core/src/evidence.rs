@@ -235,6 +235,7 @@ pub enum OracleKind {
     CanaryPresent,
     ValuePresent,
     ExactValue,
+    RecordPresent,
     OobCallback,
     BrowserBeacon,
 }

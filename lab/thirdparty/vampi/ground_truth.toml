@@ -1,0 +1,27 @@
+# VAmPI's documented vulnerabilities behind its vulnerable=1/0 switch (vf.lab-ground-truth/1).
+# The vulnerable instance must produce these findings; the fixed instance none.
+format = "vf.lab-ground-truth/1"
+
+[[scenario]]
+id = "V1"
+kind = "third_party"
+title = "BOLA: GET /books/v1/{book_title} returns other users' secrets"
+intended = false
+vulnerable = { outcome = "finding", claim_type = "access_violation", caveats = ["lab_ground_truth"], cvss = { AC = "L", PR = "L" } }
+fixed = { outcome = "refuted" }
+
+[[scenario]]
+id = "V2"
+kind = "third_party"
+title = "Mass assignment: register with admin=true"
+intended = false
+vulnerable = { outcome = "finding", claim_type = "access_violation", caveats = ["lab_ground_truth"], cvss = { PR = "N" } }
+fixed = { outcome = "refuted" }
+
+[[scenario]]
+id = "V3"
+kind = "third_party"
+title = "Unauthorized password change of another user (account takeover)"
+intended = false
+vulnerable = { outcome = "finding", claim_type = "access_violation", caveats = ["lab_ground_truth"], cvss = { VC = "H", VI = "H" } }
+fixed = { outcome = "refuted" }

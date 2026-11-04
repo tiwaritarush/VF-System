@@ -1,0 +1,14 @@
+format = "vf.lab-suite/1"
+
+[[case]]
+scenario = "V1"
+test = "v1-book-bola.vft.toml"
+subtests = ["sub-id-source-book-list.vft.toml"]
+
+[[case]]
+scenario = "V2"
+test = "v2-register-as-admin.vft.toml"
+
+[[case]]
+scenario = "V3"
+test = "v3-password-of-other-user.vft.toml"

@@ -53,6 +53,21 @@ jobs:
       - if: always()
         run: ./lab/lab.sh down
 
+  vampi:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: Swatinem/rust-cache@v2
+      - name: VAmPI twin pair (vulnerable=1 / vulnerable=0)
+        run: VAMPI_PYTHON=python3.11 ./lab/thirdparty/vampi/vampi.sh up
+      - name: VAmPI exit gate
+        run: ./lab/thirdparty/vampi/vampi.sh exit-gate
+      - if: always()
+        run: ./lab/thirdparty/vampi/vampi.sh down
+
   diagrams:
     runs-on: ubuntu-24.04
     steps:

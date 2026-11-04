@@ -55,6 +55,8 @@ pub struct RequestIntent {
     /// Extra headers. Credential headers are rejected: only `vf-http` injects credentials.
     pub headers: Vec<(String, String)>,
     pub body: Option<Vec<u8>>,
+    /// Treat as a write even if the method is safe (a test flagged it, e.g. an app that resets on GET).
+    pub write: bool,
 }
 
 /// Headers a request may never carry itself; credentials come from the vault, injected by `vf-http`.
@@ -62,14 +64,17 @@ pub const CREDENTIAL_HEADERS: &[&str] = &["authorization", "cookie", "proxy-auth
 
 impl RequestIntent {
     pub fn new(method: Method, url: Url, principal: impl Into<String>, class: CapabilityClass) -> Self {
-        Self { method, url, principal: principal.into(), class, headers: Vec::new(), body: None }
+        Self { method, url, principal: principal.into(), class, headers: Vec::new(), body: None, write: false }
     }
 
     /// Stable digest shown to the human who approves a write. Covers the whole request, body included,
     /// so an approval can't be reused for a different request.
     pub fn digest(&self) -> String {
         let mut h = Sha256::new();
-        h.update(format!("{:?} {} as {} [{:?}]\n", self.method, self.url, self.principal, self.class).as_bytes());
+        h.update(
+            format!("{:?} {} as {} [{:?}] write={}\n", self.method, self.url, self.principal, self.class, self.write)
+                .as_bytes(),
+        );
         for (k, v) in &self.headers {
             h.update(format!("{}: {v}\n", k.to_ascii_lowercase()).as_bytes());
         }
@@ -219,7 +224,7 @@ impl Kernel {
         if self.sent >= self.scope.limits.max_requests {
             return Err(Denied::BudgetExhausted(self.sent));
         }
-        let approved_by = if intent.method.changes_state() {
+        let approved_by = if intent.method.changes_state() || intent.write {
             match approval {
                 None => return Err(Denied::NeedsApproval(intent.digest())),
                 Some(ap) if ap.digest != intent.digest() => return Err(Denied::ApprovalMismatch),
@@ -328,6 +333,14 @@ mod tests {
         other_body.body = Some(b"{\"amount\":1}".to_vec());
         assert_eq!(k.authorize(other_body, now, Some(&ok)), Err(Denied::ApprovalMismatch), "approval binds the body");
         assert_eq!(k.authorize(w, now, Some(&ok)).unwrap().approved_by(), Some("you"));
+    }
+
+    #[test]
+    fn a_flagged_safe_method_still_needs_approval() {
+        let (mut k, now) = kernel();
+        let mut i = get("http://127.0.0.1:8081/reset");
+        i.write = true;
+        assert!(matches!(k.authorize(i, now, None), Err(Denied::NeedsApproval(_))));
     }
 
     #[test]
