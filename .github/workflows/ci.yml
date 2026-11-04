@@ -1,0 +1,60 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain (from rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      # Includes every spec example (docs/specs/examples) and the twin lab's checks.
+      - run: cargo test --workspace
+      - name: CLI on the spec examples
+        run: |
+          E=docs/specs/examples
+          cargo run -q -p vf-cli -- validate scope $E/scope.lab.toml
+          cargo run -q -p vf-cli -- validate test $E/bola-invoice-read.vft.toml --scope $E/scope.lab.toml
+          cargo run -q -p vf-cli -- validate test $E/subtest-id-source-pay-portal.vft.toml --scope $E/scope.lab.toml
+          cargo run -q -p vf-cli -- validate evidence $E/evidence.bola-observed.json
+          cargo run -q -p vf-cli -- validate pcf-manifest $E/pcf-manifest.json
+          out=$(cargo run -q -p vf-cli -- gates $E/evidence.bola-observed.json --scope $E/scope.lab.toml)
+          grep -q '"outcome": "finding"' <<<"$out"
+          out=$(cargo run -q -p vf-cli -- gates $E/evidence.magic-link-race.json --scope $E/scope.lab.toml)
+          grep -q '"outcome": "void"' <<<"$out"
+
+  lab:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: One-command lab (Docker)
+        run: ./lab/lab.sh up
+      - name: Twins answer differently only where planted (H1 smoke)
+        run: |
+          for p in 8081 8082; do
+            id=$(curl -fsS -X POST -H 'authorization: Bearer lab-A_member' -H 'content-type: application/json' \
+              -d '{"note":"vfcciSmokeCanary0001","amount":1}' http://127.0.0.1:$p/api/v1/invoices | jq .id)
+            body=$(curl -fsS -H 'authorization: Bearer lab-B_member' http://127.0.0.1:$p/api/v1/invoices/$id)
+            echo ":$p -> $body"
+            if [ $p = 8081 ]; then grep -q vfcciSmokeCanary0001 <<<"$body"; else ! grep -q vfcciSmokeCanary0001 <<<"$body"; fi
+          done
+      - if: always()
+        run: ./lab/lab.sh down
+
+  diagrams:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Render every Mermaid diagram (fails on a syntax error)
+        run: |
+          echo '{"args":["--no-sandbox"]}' > /tmp/puppeteer.json
+          npx -y @mermaid-js/mermaid-cli@11.17.0 -i docs/ENGINE_FLOW.md -o /tmp/engine-flow.md -p /tmp/puppeteer.json
