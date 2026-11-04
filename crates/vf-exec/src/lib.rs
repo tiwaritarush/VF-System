@@ -158,19 +158,45 @@ pub struct Executor<'a> {
     writes: u32,
     /// Ledger hash of the entry where the last run was decided.
     decision_ref: Option<String>,
+    /// Ledger `seq` range of the last run, first to last entry.
+    last_range: Option<(u64, u64)>,
 }
 
 impl<'a> Executor<'a> {
     /// The kernel must already be armed for this scope.
     pub fn new(kernel: &'a mut Kernel, client: &'a mut Client, ledger: &'a mut Ledger) -> Self {
         let scope = kernel.scope().clone();
-        Self { kernel, client, ledger, scope, episodes: None, choice: None, requests: 0, writes: 0, decision_ref: None }
+        Self {
+            kernel,
+            client,
+            ledger,
+            scope,
+            episodes: None,
+            choice: None,
+            requests: 0,
+            writes: 0,
+            decision_ref: None,
+            last_range: None,
+        }
     }
 
     /// Record one episode per run in `log` (PLAN §4.5).
     pub fn with_episodes(mut self, log: &'a mut EpisodeLog) -> Self {
         self.episodes = Some(log);
         self
+    }
+
+    /// The ledger entries the last run wrote, as `(first_seq, last_seq)`: what its PCF quotes.
+    pub fn last_ledger_range(&self) -> Option<(u64, u64)> {
+        self.last_range
+    }
+
+    pub fn ledger_path(&self) -> &std::path::Path {
+        self.ledger.path()
+    }
+
+    pub fn scope(&self) -> &ScopeFile {
+        &self.scope
     }
 
     /// Say who chose the next test and which options it chose among (default: the operator, one option).
@@ -190,7 +216,9 @@ impl<'a> Executor<'a> {
         self.writes = 0;
         self.decision_ref = None;
         let (policy, options) = self.choice.take().unwrap_or_else(|| ("operator".into(), vec![test.test.id.clone()]));
+        let first_seq = self.ledger.next_seq();
         let report = self.run_inner(test, subtests, cfg).await?;
+        self.last_range = (self.ledger.next_seq() > first_seq).then(|| (first_seq, self.ledger.next_seq() - 1));
         if self.episodes.is_some() {
             let s = suite::summarize(&report);
             let episode = Episode {
@@ -243,7 +271,7 @@ impl<'a> Executor<'a> {
             return Err(ExecError::Config("lab auto-approve is refused under an authorized scope".into()));
         }
 
-        let base = base_values(test);
+        let base = base_values(test, &self.scope);
         let candidate = self.candidate(test, &base, &cfg.run_nonce)?;
         self.ledger.append(
             Kind::Note,
@@ -621,6 +649,7 @@ impl<'a> Executor<'a> {
                 None => return Ok(not_run(rec, format!("parameter \"{name}\" couldn't be bound from the parent"))),
             }
         }
+        add_attributes(sub, &self.scope, &mut values);
         let b = Bindings { canaries: self.canaries(sub, &values, &format!("{}-sub", cfg.run_nonce), cfg), values };
         let want_fired = st.confirmed_if == Some(FiredCondition::Fired);
         let mut all_match = true;
@@ -862,8 +891,24 @@ fn context_features(scope: &ScopeFile, test: &TestFile) -> serde_json::Map<Strin
     pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
 }
 
-fn base_values(test: &TestFile) -> BTreeMap<String, String> {
-    test.params.iter().filter_map(|(k, p)| p.value.as_ref().map(|v| (k.clone(), value_string(v)))).collect()
+fn base_values(test: &TestFile, scope: &ScopeFile) -> BTreeMap<String, String> {
+    let mut v: BTreeMap<String, String> =
+        test.params.iter().filter_map(|(k, p)| p.value.as_ref().map(|v| (k.clone(), value_string(v)))).collect();
+    add_attributes(test, scope, &mut v);
+    v
+}
+
+/// `{param.attribute}` values: each principal parameter's app identity from the scope.
+fn add_attributes(test: &TestFile, scope: &ScopeFile, values: &mut BTreeMap<String, String>) {
+    for (k, p) in &test.params {
+        if p.ty != vf_core::dsl::ParamType::Principal {
+            continue;
+        }
+        let Some(principal) = values.get(k).and_then(|n| scope.principal(n)) else { continue };
+        let attrs: Vec<(String, String)> =
+            principal.attributes.iter().map(|(a, v)| (format!("{k}.{a}"), v.clone())).collect();
+        values.extend(attrs);
+    }
 }
 
 fn resolve_json(v: &Value, b: &Bindings) -> Result<Value, vf_oracle::OracleError> {

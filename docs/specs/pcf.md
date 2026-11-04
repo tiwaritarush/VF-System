@@ -37,6 +37,7 @@ A `.pcf` file is a **deterministic tar** (ustar; entries sorted by path; mtime 0
 ```
 manifest.json        canonical JSON (§4)
 test.vft.json        the test, as a template: principals unbound, roles kept
+subtests/<n>.vft.json the library sub-tests the run used, in order
 evidence.json        the EvidenceSet, redacted
 ledger.jsonl         the ledger entries this finding cites, contiguous, with the chain intact
 artifacts/<sha256>   redacted response excerpts, named by their hash
@@ -66,7 +67,8 @@ signature            hex Ed25519 signature over the exact bytes of manifest.json
 | `exact_principal` | `{ role, attacker_kind, lineage }` |
 | `caveats` | Strongest first (evidence spec §4) |
 | `cvss4_vector` | e.g. `CVSS:4.0/AV:N/AC:H/AT:N/PR:L/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N` |
-| `principals_required` | What a re-runner must supply, per test parameter: `{ param, role, tenant, attacker_role }`, where `tenant` is `"any"`, `"same_as:<param>"` or `"different_from:<param>"` |
+| `principals_required` | What a re-runner must supply, per test parameter: `{ param, role, tenant, attacker_role, lineage }`, where `tenant` is `"any"`, `"same_as:<param>"` or `"different_from:<param>"`, `lineage` is `"any"`, `"self"` or `"created_by:<param>"` (e.g. an owner-minted key), so the re-run keeps the same lineage framing, and `features` lists feature states the principal's account must have (recorded for the asset owner when the test names a control), so the feature-state framing holds too |
+| `doors_required` | `{ id, resource, kind }` per door the test uses: the re-runner's scope must define doors with these ids (bases can differ) |
 | `assumptions` | Declared assumptions, e.g. "feature `scoped_keys` enabled on the owner's account" |
 | `files` | `{ path: sha256 }` for every other file in the bundle |
 | `ledger` | `{ first_seq, last_seq, root }` |
@@ -94,6 +96,7 @@ signature            hex Ed25519 signature over the exact bytes of manifest.json
 |---|---|
 | Ledger format, writer and verifier | 1 (implemented here as `vf-ledger`) |
 | Manifest types and validation | 0/1 (implemented as `vf-core::pcf`) |
-| Bundle writer, bundle signing, redaction pipeline | 2 |
-| `vf replay` | 2 |
+| Bundle writer and bundle signing | 2 (implemented as `vf-pcf`; `--pcf-dir` on `vf run` / `vf suite`) |
+| `vf replay` | 2 (implemented; binds by role, tenant relation, lineage and feature state) |
+| `artifacts/` redacted excerpts | 2 (not yet: the ledger's oracle entries carry the vf-created tokens and offsets) |
 | Transparency-log anchoring | 7 |

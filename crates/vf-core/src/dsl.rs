@@ -338,7 +338,13 @@ impl TestFile {
                 for n in names {
                     let ok = match n.strip_prefix("canary:") {
                         Some(label) => self.canaries.contains_key(label),
-                        None => known.contains(&n),
+                        // {param.attribute}: an app identity of a principal parameter (checked against the scope).
+                        None => {
+                            known.contains(&n)
+                                || n.split_once('.').is_some_and(|(p, a)| {
+                                    !a.is_empty() && self.params.get(p).is_some_and(|x| x.ty == ParamType::Principal)
+                                })
+                        }
                     };
                     if !ok {
                         is.push(path, format!("unknown placeholder \"{{{n}}}\""));
@@ -606,8 +612,43 @@ impl TestFile {
     }
 
     /// Checks against a signed scope: bound principals and doors must exist there.
+    /// Every `{param.attribute}` placeholder the test uses.
+    pub fn attribute_refs(&self) -> BTreeSet<(String, String)> {
+        let mut texts: Vec<String> = vec![self.test.claim.clone()];
+        for s in &self.step {
+            texts.push(s.path.clone());
+            texts.extend(s.query.values().cloned());
+            texts.extend(s.headers.values().cloned());
+            if let Some(j) = &s.json {
+                let mut v = Vec::new();
+                json_strings(j, &mut v);
+                texts.extend(v.into_iter().map(String::from));
+            }
+            if let Some(e) = &s.expect {
+                texts.push(serde_json::to_string(e).unwrap_or_default());
+            }
+        }
+        let mut out = BTreeSet::new();
+        for t in texts {
+            for n in placeholders(&t).unwrap_or_default() {
+                if let Some((p, a)) = n.split_once('.')
+                    && self.params.get(p).is_some_and(|x| x.ty == ParamType::Principal)
+                {
+                    out.insert((p.to_string(), a.to_string()));
+                }
+            }
+        }
+        out
+    }
+
     pub fn validate_against(&self, scope: &ScopeFile) -> Result<(), Issues> {
         let mut is = Issues::default();
+        for (p, a) in self.attribute_refs() {
+            let Some(Value::String(name)) = self.params.get(&p).and_then(|x| x.value.as_ref()) else { continue };
+            if scope.principal(name).is_some_and(|pr| !pr.attributes.contains_key(&a)) {
+                is.push(format!("params.{p}"), format!("principal \"{name}\" has no attribute \"{a}\" in the scope"));
+            }
+        }
         for (name, p) in &self.params {
             let Some(Value::String(v)) = &p.value else { continue };
             match p.ty {

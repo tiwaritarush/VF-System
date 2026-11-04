@@ -134,6 +134,7 @@ pub fn verify_file(path: &Path) -> Result<Verified, LedgerError> {
 /// An open ledger file to append to.
 pub struct Ledger {
     file: File,
+    path: std::path::PathBuf,
     next_seq: u64,
     last_hash: String,
 }
@@ -142,14 +143,14 @@ impl Ledger {
     /// Create a new, empty ledger. Fails if the file exists.
     pub fn create(path: &Path) -> Result<Self, LedgerError> {
         let file = OpenOptions::new().create_new(true).append(true).open(path)?;
-        Ok(Self { file, next_seq: 0, last_hash: GENESIS.to_string() })
+        Ok(Self { file, path: path.to_path_buf(), next_seq: 0, last_hash: GENESIS.to_string() })
     }
 
     /// Open an existing ledger for appending. Verifies it first, so a tampered ledger can't be extended.
     pub fn open(path: &Path) -> Result<Self, LedgerError> {
         let v = verify_file(path)?;
         let file = OpenOptions::new().append(true).open(path)?;
-        Ok(Self { file, next_seq: v.entries, last_hash: v.root })
+        Ok(Self { file, path: path.to_path_buf(), next_seq: v.entries, last_hash: v.root })
     }
 
     pub fn append(&mut self, kind: Kind, body: Value) -> Result<Entry, LedgerError> {
@@ -175,6 +176,55 @@ impl Ledger {
     pub fn root(&self) -> &str {
         &self.last_hash
     }
+
+    /// The `seq` the next entry will get.
+    pub fn next_seq(&self) -> u64 {
+        self.next_seq
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+/// Read entries `first..=last` from a ledger file (e.g. one finding's run, for its PCF).
+pub fn read_range(path: &Path, first: u64, last: u64) -> Result<Vec<Entry>, LedgerError> {
+    let mut out = Vec::new();
+    for line in BufReader::new(File::open(path)?).lines() {
+        let e: Entry = serde_json::from_str(&line?)
+            .map_err(|err| LedgerError::Broken { seq: out.len() as u64, reason: format!("unparsable: {err}") })?;
+        if e.seq > last {
+            break;
+        }
+        if e.seq >= first {
+            out.push(e);
+        }
+    }
+    if out.first().map(|e| e.seq) != Some(first) || out.last().map(|e| e.seq) != Some(last) {
+        return Err(LedgerError::Broken { seq: first, reason: format!("range {first}..={last} not in the ledger") });
+    }
+    Ok(out)
+}
+
+/// Verify a contiguous segment on its own: every hash, every `prev` link inside it, contiguous `seq`.
+/// The first entry's `prev` is taken as given (it points at the entry before the segment).
+pub fn verify_segment(entries: &[Entry]) -> Result<Verified, LedgerError> {
+    let Some(first) = entries.first() else { return Ok(Verified { entries: 0, root: GENESIS.into() }) };
+    let mut prev = first.prev.clone();
+    for (i, e) in entries.iter().enumerate() {
+        let broken = |reason: &str| LedgerError::Broken { seq: e.seq, reason: reason.to_string() };
+        if e.seq != first.seq + i as u64 {
+            return Err(broken("seq not contiguous"));
+        }
+        if e.prev != prev {
+            return Err(broken("prev doesn't match the previous entry's hash"));
+        }
+        if entry_hash(e.seq, &e.ts, e.kind, &e.body, &e.prev)? != e.hash {
+            return Err(broken("hash doesn't match the content"));
+        }
+        prev = e.hash.clone();
+    }
+    Ok(Verified { entries: entries.len() as u64, root: prev })
 }
 
 /// Convenience for tests and tools: build an object body.

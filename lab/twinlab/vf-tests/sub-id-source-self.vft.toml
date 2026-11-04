@@ -24,7 +24,7 @@ as = "{attacker}"
 door = "{api}"
 method = "GET"
 path = "/me"
-expect = { oracle = "value_present", value = "{attacker}" }
+expect = { oracle = "value_present", value = "{attacker.username}" }
 
 [subtest]
 limitation = "id_source_unknown"

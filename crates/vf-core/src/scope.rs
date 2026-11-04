@@ -174,6 +174,10 @@ pub struct Principal {
     pub attacker_roles: Vec<AttackerRole>,
     pub auth: Auth,
     pub lineage: Lineage,
+    /// The principal's identity **in the app**, for tests to use: `{attacker.username}`, `{owner.email}`.
+    /// Non-secret identifiers only; credentials belong in the vault.
+    #[serde(default)]
+    pub attributes: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -449,6 +453,20 @@ impl ScopeFile {
                 None if cb == "self_signup" || cb == "operator" => {}
                 None => {
                     is.push(at("lineage.created_by"), "expected \"self_signup\", \"operator\" or \"principal:<name>\"")
+                }
+            }
+            for k in p.attributes.keys() {
+                if !is_ident(k, 1, 32, b"_", false) {
+                    is.push(at(&format!("attributes.{k}")), "attribute names must match [a-z0-9_]{1,32}");
+                }
+                if ["password", "token", "secret", "cookie", "apikey", "api_key", "session"]
+                    .iter()
+                    .any(|w| k.contains(w))
+                {
+                    is.push(
+                        at(&format!("attributes.{k}")),
+                        "attributes are for identifiers; credentials go in the vault",
+                    );
                 }
             }
             if !self.known_role(&p.lineage.authority) {

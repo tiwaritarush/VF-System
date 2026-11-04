@@ -27,6 +27,9 @@ pub struct Manifest {
     pub caveats: Vec<String>,
     pub cvss4_vector: String,
     pub principals_required: Vec<RequiredPrincipal>,
+    /// Doors the test uses, by id: the re-runner's scope must define doors with these ids.
+    #[serde(default)]
+    pub doors_required: Vec<RequiredDoor>,
     pub assumptions: Vec<String>,
     pub files: BTreeMap<String, String>,
     pub ledger: LedgerRange,
@@ -68,6 +71,26 @@ pub struct RequiredPrincipal {
     /// `any`, `same_as:<param>` or `different_from:<param>`.
     pub tenant: String,
     pub attacker_role: String,
+    /// `any`, `self` (the principal's own credential), or `created_by:<param>` (a credential that other
+    /// principal created, e.g. an owner-minted key). Keeps the re-run's lineage framing the same.
+    #[serde(default = "any")]
+    pub lineage: String,
+    /// Feature states this principal's account must have, e.g. `{ scoped_keys = "disabled" }` for a test
+    /// about a control on a plan without it. Recorded for the asset owner when the test names a control.
+    #[serde(default)]
+    pub features: BTreeMap<String, crate::scope::FeatureState>,
+}
+
+fn any() -> String {
+    "any".into()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RequiredDoor {
+    pub id: String,
+    pub resource: String,
+    pub kind: crate::scope::DoorKind,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -23,8 +23,8 @@ role = "baseline"
 as = "{owner}"
 door = "{api}"
 method = "GET"
-path = "/users/{attacker}"
-expect = { oracle = "exact_value", json_path = "$.name", equals = "A_member" }
+path = "/users/{attacker.username}"
+expect = { oracle = "record_present", fields = { name = "{attacker.username}" } }
 
 [[step]]
 id = "anon-patch"
@@ -42,7 +42,7 @@ role = "negative_control"
 as = "{owner}"
 door = "{api}"
 method = "GET"
-path = "/users/{attacker}"
+path = "/users/{attacker.username}"
 expect = { oracle = "exact_value", json_path = "$.role", equals = "admin" }
 
 [[step]]
@@ -61,7 +61,7 @@ role = "crossing"
 as = "{owner}"
 door = "{api}"
 method = "GET"
-path = "/users/{attacker}"
+path = "/users/{attacker.username}"
 expect = { oracle = "exact_value", json_path = "$.role", equals = "admin" }
 
 [[step]]
@@ -70,7 +70,7 @@ role = "cleanup"
 as = "{owner}"
 door = "{api}"
 method = "PUT"
-path = "/users/{attacker}/role"
+path = "/users/{attacker.username}/role"
 json = { role = "member" }
 write = true
 require = { status = [200] }

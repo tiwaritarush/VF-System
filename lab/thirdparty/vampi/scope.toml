@@ -43,6 +43,7 @@ role = "user"
 attacker_roles = ["other_tenant", "victim"]
 auth = { kind = "bearer", vault_ref = "vf://vampi-vuln/name1" }
 lineage = { created_by = "self_signup", authority = "user" }
+attributes = { username = "name1" }
 
 [[principal]]
 name = "name2"
@@ -51,6 +52,7 @@ role = "user"
 attacker_roles = ["other_tenant", "victim"]
 auth = { kind = "bearer", vault_ref = "vf://vampi-vuln/name2" }
 lineage = { created_by = "self_signup", authority = "user" }
+attributes = { username = "name2" }
 
 [[principal]]
 name = "admin"
@@ -59,6 +61,7 @@ role = "admin"
 attacker_roles = ["victim"]
 auth = { kind = "bearer", vault_ref = "vf://vampi-vuln/admin" }
 lineage = { created_by = "operator", authority = "admin" }
+attributes = { username = "admin" }
 
 [[account]]
 tenant = "name1"

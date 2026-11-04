@@ -36,6 +36,21 @@ enum Cmd {
     /// Ledger tools.
     #[command(subcommand)]
     Ledger(LedgerCmd),
+    /// Proof-Carrying Findings: verify or inspect a bundle.
+    #[command(subcommand)]
+    Pcf(PcfCmd),
+    /// Re-run a PCF with your own accounts (from your own signed scope) and say whether it reproduces.
+    Replay {
+        pcf: PathBuf,
+        #[command(flatten)]
+        target: Target,
+        /// Choose the principal for a test parameter yourself: param=principal (repeatable).
+        #[arg(long = "bind")]
+        binds: Vec<String>,
+        /// Run a bundle whose signer isn't in your trust file (it's still checked for integrity).
+        #[arg(long)]
+        allow_untrusted_signer: bool,
+    },
     /// Credentials in the OS keychain (`--vault keychain` elsewhere).
     #[command(subcommand)]
     Vault(VaultCmd),
@@ -94,6 +109,12 @@ struct Target {
     episodes: PathBuf,
     #[arg(long, default_value_t = 1)]
     arm_hours: u32,
+    /// Write a signed Proof-Carrying Finding for every finding into this directory.
+    #[arg(long, requires = "sign_key")]
+    pcf_dir: Option<PathBuf>,
+    /// Signing key for PCFs (a `vf scope keygen` key).
+    #[arg(long)]
+    sign_key: Option<PathBuf>,
     /// How writes are approved: ask for each one, auto-approve (lab scopes only), or refuse all.
     #[arg(long, value_parser = ["prompt", "lab", "deny"], default_value = "prompt")]
     approve: String,
@@ -201,6 +222,8 @@ struct Live {
     ledger_path: PathBuf,
     episodes: vf_brain::EpisodeLog,
     approver: Box<dyn vf_exec::Approver>,
+    scope_sha256: String,
+    pcf: Option<(PathBuf, String)>,
     key: [u8; 32],
     nonce: String,
 }
@@ -423,6 +446,111 @@ fn campaign(cmd: CampaignCmd) -> Result<String, Fail> {
             Ok(out)
         }
     }
+}
+
+#[derive(Subcommand)]
+enum PcfCmd {
+    /// Check a bundle: signature, every file hash, the ledger segment's chain, and that you trust the signer.
+    Verify {
+        pcf: PathBuf,
+        #[arg(long)]
+        trusted: PathBuf,
+    },
+    /// Show what a bundle claims (integrity checked; trust reported, not required).
+    Show { pcf: PathBuf },
+}
+
+fn pcf_summary(b: &vf_pcf::Bundle) -> String {
+    let m = &b.manifest;
+    let mut out = format!(
+        "{}\n  claim: {}\n  claim type: {:?}\n  {}\n  attacker: {:?} ({}, lineage {})\n",
+        m.finding_id,
+        m.claim,
+        m.claim_type,
+        m.cvss4_vector,
+        m.exact_principal.attacker_kind,
+        m.exact_principal.role,
+        m.exact_principal.lineage
+    );
+    for c in &m.caveats {
+        out.push_str(&format!("  caveat: {c}\n"));
+    }
+    for p in &m.principals_required {
+        out.push_str(&format!(
+            "  needs {}: role {}, tenant {}, attacker role {}, lineage {}{}\n",
+            p.param,
+            p.role,
+            p.tenant,
+            p.attacker_role,
+            p.lineage,
+            if p.features.is_empty() { String::new() } else { format!(", account features {:?}", p.features) }
+        ));
+    }
+    for d in &m.doors_required {
+        out.push_str(&format!("  needs door {} ({:?} {})\n", d.id, d.kind, d.resource));
+    }
+    out.push_str(&format!(
+        "  ledger {}..={} root {}\n  environment {:?}, signer {}{}",
+        m.ledger.first_seq,
+        m.ledger.last_seq,
+        m.ledger.root,
+        m.environment,
+        m.signer,
+        if b.signer_trusted { " (trusted)" } else { " (NOT in your trust file)" }
+    ));
+    out
+}
+
+fn pcf(cmd: PcfCmd) -> Result<String, Fail> {
+    match cmd {
+        PcfCmd::Verify { pcf, trusted } => {
+            let keys = signing::parse_trusted(&read(&trusted)?);
+            let b = vf_pcf::open_file(&pcf, &keys, false).map_err(|e| Fail(format!("{}: {e}", pcf.display()), 1))?;
+            Ok(format!("ok: {} is intact and signed by a trusted key\n{}", pcf.display(), pcf_summary(&b)))
+        }
+        PcfCmd::Show { pcf } => {
+            let b = vf_pcf::open_file(&pcf, &[], true).map_err(|e| Fail(format!("{}: {e}", pcf.display()), 1))?;
+            Ok(pcf_summary(&b))
+        }
+    }
+}
+
+/// Bundle a finding, if this report is one and PCF output is on. Returns the file written.
+fn write_pcf(
+    l: &Live,
+    test: &TestFile,
+    subs: &[TestFile],
+    report: &vf_exec::RunReport,
+    range: Option<(u64, u64)>,
+) -> Result<Option<PathBuf>, Fail> {
+    let (
+        Some((dir, key)),
+        vf_exec::RunReport::Gated { outcome: vf_verify::Outcome::Finding(f), evidence },
+        Some((a, b)),
+    ) = (&l.pcf, report, range)
+    else {
+        return Ok(None);
+    };
+    let ledger = vf_ledger::read_range(&l.ledger_path, a, b).map_err(|e| Fail(e.to_string(), 2))?;
+    let bytes = vf_pcf::build(&vf_pcf::BundleInput {
+        test,
+        subtests: subs,
+        evidence,
+        finding: f,
+        scope: l.kernel.scope(),
+        scope_sha256: l.scope_sha256.clone(),
+        ledger,
+        signing_key: key,
+    })
+    .map_err(|e| Fail(e.to_string(), 1))?;
+    let name: String = f
+        .candidate_id()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' })
+        .collect();
+    let path = dir.join(format!("{name}.pcf"));
+    io(std::fs::write(&path, bytes), &path)?;
+    Ok(Some(path))
 }
 
 /// `--vault keychain` uses the OS keychain; anything else is a vault file.
@@ -707,7 +835,26 @@ fn live(t: &Target) -> Result<Live, Fail> {
     let mut key = [0u8; 32];
     let mut nonce = [0u8; 6];
     getrandom::fill(&mut key).and_then(|_| getrandom::fill(&mut nonce)).map_err(|e| Fail(e.to_string(), 2))?;
-    Ok(Live { kernel, client, ledger, ledger_path, episodes, approver, key, nonce: hex::encode(nonce) })
+    let scope_sha256 = hex::encode(Sha256::digest(io(std::fs::read(&t.scope), &t.scope)?));
+    let pcf = match (&t.pcf_dir, &t.sign_key) {
+        (Some(dir), Some(k)) => {
+            io(std::fs::create_dir_all(dir), dir)?;
+            Some((dir.clone(), read(k)?.trim().to_string()))
+        }
+        _ => None,
+    };
+    Ok(Live {
+        kernel,
+        client,
+        ledger,
+        ledger_path,
+        episodes,
+        approver,
+        key,
+        nonce: hex::encode(nonce),
+        scope_sha256,
+        pcf,
+    })
 }
 
 fn runtime() -> Result<tokio::runtime::Runtime, Fail> {
@@ -738,7 +885,7 @@ fn run(cli: Cli) -> Result<String, Fail> {
                 _ => None,
             };
             let mut l = live(&target)?;
-            let report = runtime()?
+            let (report, range) = runtime()?
                 .block_on(async {
                     let mut cfg = vf_exec::RunConfig {
                         campaign_key: l.key,
@@ -746,12 +893,13 @@ fn run(cli: Cli) -> Result<String, Fail> {
                         approver: l.approver.as_mut(),
                         lab_intent,
                     };
-                    vf_exec::Executor::new(&mut l.kernel, &mut l.client, &mut l.ledger)
-                        .with_episodes(&mut l.episodes)
-                        .run(&test, &subs, &mut cfg)
-                        .await
+                    let mut exec = vf_exec::Executor::new(&mut l.kernel, &mut l.client, &mut l.ledger)
+                        .with_episodes(&mut l.episodes);
+                    let r = exec.run(&test, &subs, &mut cfg).await;
+                    r.map(|r| (r, exec.last_ledger_range()))
                 })
                 .map_err(|e| Fail(e.to_string(), 1))?;
+            let pcf_path = write_pcf(&l, &test, &subs, &report, range)?;
             let s = vf_exec::suite::summarize(&report);
             let mut out = format!("{}: {}", test.test.id, s.outcome);
             if let Some(ct) = &s.claim_type {
@@ -764,6 +912,9 @@ fn run(cli: Cli) -> Result<String, Fail> {
                 }
             }
             out.push_str(&format!("\n  ledger: {} (root {})", l.ledger_path.display(), l.ledger.root()));
+            if let Some(p) = pcf_path {
+                out.push_str(&format!("\n  pcf: {}", p.display()));
+            }
             Ok(out)
         }
         Cmd::Suite { dir, target, ground_truth: gt, twin } => {
@@ -777,13 +928,22 @@ fn run(cli: Cli) -> Result<String, Fail> {
                 })
                 .map_err(|e| Fail(e.to_string(), 1))?;
             let table = vf_exec::suite::render(&results);
+            let mut pcfs = 0;
+            for r in &results {
+                if let Some(run) = &r.run
+                    && write_pcf(&l, &run.test, &run.subtests, &run.report, run.ledger_range)?.is_some()
+                {
+                    pcfs += 1;
+                }
+            }
             let findings = results.iter().filter(|r| r.summary.outcome == "finding").count();
             let bad = results.iter().filter(|r| !r.mismatches.is_empty()).count();
             let verdict = if bad == 0 { "PASS" } else { "FAIL" };
             let msg = format!(
-                "{twin} twin: {findings} findings, {bad} mismatches with ground truth: {verdict}\n{table}ledger: {} (root {})",
+                "{twin} twin: {findings} findings, {bad} mismatches with ground truth: {verdict}\n{table}ledger: {} (root {}){}",
                 l.ledger_path.display(),
-                l.ledger.root()
+                l.ledger.root(),
+                if l.pcf.is_some() { format!("\n{pcfs} PCFs written") } else { String::new() }
             );
             if bad == 0 { Ok(msg) } else { Err(Fail(msg, 1)) }
         }
@@ -868,6 +1028,39 @@ fn run(cli: Cli) -> Result<String, Fail> {
         Cmd::Bus(cmd) => bus(cmd),
         Cmd::Campaign(cmd) => campaign(cmd),
         Cmd::Vault(cmd) => vault(cmd),
+        Cmd::Pcf(cmd) => pcf(cmd),
+        Cmd::Replay { pcf, target, binds, allow_untrusted_signer } => {
+            let keys = signing::parse_trusted(&read(&target.trusted)?);
+            let bundle = vf_pcf::open_file(&pcf, &keys, allow_untrusted_signer)
+                .map_err(|e| Fail(format!("{}: {e}", pcf.display()), 1))?;
+            let mut bind = std::collections::BTreeMap::new();
+            for b in &binds {
+                let (k, v) =
+                    b.split_once('=').ok_or_else(|| Fail(format!("--bind {b}: expected param=principal"), 2))?;
+                bind.insert(k.to_string(), v.to_string());
+            }
+            let mut l = live(&target)?;
+            let r = runtime()?
+                .block_on(async {
+                    let mut exec = vf_exec::Executor::new(&mut l.kernel, &mut l.client, &mut l.ledger)
+                        .with_episodes(&mut l.episodes);
+                    vf_pcf::replay(&bundle, &mut exec, &bind, l.approver.as_mut(), l.key, &l.nonce).await
+                })
+                .map_err(|e| Fail(e.to_string(), 1))?;
+            let verdict = match &r.verdict {
+                vf_pcf::Verdict::Reproduced => "REPRODUCED".to_string(),
+                vf_pcf::Verdict::NotReproduced => "NOT REPRODUCED".to_string(),
+                vf_pcf::Verdict::Inconclusive(why) => format!("INCONCLUSIVE: {why}"),
+            };
+            let msg = format!(
+                "{}: {verdict}\n  your principals: {:?}\n  ledger: {} (root {})",
+                bundle.manifest.finding_id,
+                r.bound,
+                l.ledger_path.display(),
+                l.ledger.root()
+            );
+            if r.verdict == vf_pcf::Verdict::Reproduced { Ok(msg) } else { Err(Fail(msg, 1)) }
+        }
         Cmd::Episodes { file } => {
             let eps = vf_brain::read_all(&file).map_err(|e| Fail(format!("{}: {e}", file.display()), 1))?;
             let mut by_kind = std::collections::BTreeMap::<&str, usize>::new();

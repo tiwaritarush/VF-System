@@ -32,6 +32,8 @@ Campaigns are **durable** (`vf campaign add-suite | add | run | status`): jobs l
 
 Credentials can live in the **OS keychain** (`vf vault put | import | check | rm`, then `--vault keychain`): macOS Keychain, Windows Credential Manager, or the Linux kernel keyring. Secrets are read from stdin, never from arguments, and `check` never prints them.
 
+**Every finding is a re-runnable proof.** With `--pcf-dir`, each finding is written as a signed Proof-Carrying Finding: a deterministic bundle with the claim, the test as a template, its sub-tests, the evidence and the exact ledger segment. `vf replay finding.pcf` checks the signature, every hash and the ledger chain, then re-runs it with **your own** principals from **your own** signed scope, matched by role, tenant relationship, credential lineage and feature state. Tested with two independent parties: the triager reproduces 10/10 twin findings on the vulnerable twin and 0/10 on the fixed twin.
+
 **On a third-party app too:** [VAmPI](lab/thirdparty/vampi/README.md), a vulnerable API someone else wrote, has a `vulnerable=1/0` switch, so it's a twin pair vf didn't design. Its vulnerable instance gives exactly its three documented bugs as findings (BOLA at AC:L, admin registration at PR:N, another user's password at VC:H/VI:H); its fixed instance gives 0.
 
 Phase 1 is built except for what needs outside inputs: known-bug tests on crAPI and Juice Shop (not runnable in the build sandbox), and the `ldbb` comparison (not in this repository). See [docs/STATUS.md](docs/STATUS.md).

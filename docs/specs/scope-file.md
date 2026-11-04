@@ -95,6 +95,8 @@ A test account **you own**. Secrets are never in this file.
 | `lineage.created_by` | string | `"self_signup"`, `"operator"`, or `"principal:<name>"`. Who created **this credential**: an invited user who set their own password is `self_signup`; an API key minted by the owner is `principal:<owner>` |
 | `lineage.authority` | string | The role whose authority created this credential |
 
+`attributes` (optional table of strings): the principal's identity **in the app**, e.g. `{ username = "alice", user_id = "1042" }`. Tests refer to it as `{attacker.username}`, so a test (and a PCF replayed by someone else, with their own principals) never confuses vf's principal name with the app's identifiers. Identifiers only: names that look like credentials (`password`, `token`, `secret`, `cookie`, `api_key`, `session`) are rejected.
+
 **Credential lineage is mandatory.** The attacker-model gate (G2) reads it. If `created_by` is another principal whose role is higher than this principal's role, any finding using this principal as the attacker is reframed as **delegated-authority behavior** naming that creator. In Phase 1 you fill this in by hand. R1 (Phase 3c) checks it automatically.
 
 ### `[[account]]`

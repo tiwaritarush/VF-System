@@ -142,11 +142,22 @@ pub fn compare(expected: &toml::Table, got: &Summary) -> Vec<String> {
     out
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct CaseResult {
     pub scenario: String,
     pub summary: Summary,
     pub mismatches: Vec<String>,
+    /// What ran and what came back, for bundling findings into PCFs.
+    pub run: Option<CaseRun>,
+}
+
+#[derive(Debug)]
+pub struct CaseRun {
+    pub test: TestFile,
+    pub subtests: Vec<TestFile>,
+    pub report: RunReport,
+    /// The run's ledger entries, `(first_seq, last_seq)`.
+    pub ledger_range: Option<(u64, u64)>,
 }
 
 /// Load the suite in `dir`, run every case on this executor, and compare with ground truth for `twin`.
@@ -182,6 +193,7 @@ pub async fn run_suite(
             lab_intent: gt.intended(&case.scenario),
         };
         let report = exec.run(test, &subs, &mut cfg).await?;
+        let ledger_range = exec.last_ledger_range();
         let summary = summarize(&report);
         let key = match twin {
             "vulnerable" => case.expect_vulnerable.as_deref().unwrap_or("vulnerable"),
@@ -192,7 +204,12 @@ pub async fn run_suite(
             Some(exp) => compare(exp, &summary),
             None => vec![format!("no ground truth \"{key}\" for {}", case.scenario)],
         };
-        results.push(CaseResult { scenario: case.scenario.clone(), summary, mismatches });
+        results.push(CaseResult {
+            scenario: case.scenario.clone(),
+            summary,
+            mismatches,
+            run: Some(CaseRun { test: test.clone(), subtests: subs, report, ledger_range }),
+        });
     }
     let covered: BTreeSet<String> = results.iter().map(|r| r.scenario.clone()).collect();
     for id in gt.ids() {
@@ -207,6 +224,7 @@ pub async fn run_suite(
                     detail: String::new(),
                 },
                 mismatches: vec!["scenario is in ground truth but not in the suite".into()],
+                run: None,
             });
         }
     }

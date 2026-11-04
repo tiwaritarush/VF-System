@@ -29,6 +29,16 @@ The working checklist against [PLAN.md §8](PLAN.md). Every item is either **don
 | Known bugs on VAmPI (third-party twin pair: vulnerable=1/0): BOLA, mass assignment, password of another user | done | `./lab/thirdparty/vampi/vampi.sh exit-gate`: vulnerable 3 findings as expected, fixed 0; CI `vampi` job |
 | Known BOLAs on crAPI / Juice Shop | open | crAPI is a multi-service stack and Juice Shop a full Node build; neither runs in this sandbox (Docker Hub rate limit) |
 
-## Phase 2 onward
+## Phase 2: proof, severity, report, infrastructure
 
-Tracked here as each phase starts. Order: Phase 2 (PCF bundles + `vf replay`, Severity Court with numeric CVSS 4.0, Program Policy + VRT, caveat-first report, Infrastructure Kit, Session Keeper), 2b (knowledge base), 3 (Access Lattice + Flow Graph: find the lab bugs with no hand-written tests), 3b (tool fabric), 3c (recon, ranking, coverage, supervisor, readiness), 4 (intent mining), 4b (Brain v1), 4c (Method Engine), 5 (policy learning), 6 (workflow learning).
+| Item | State | Verified by |
+|---|---|---|
+| PCF bundles (deterministic signed tar) + `vf pcf verify/show` + `vf replay` with the re-runner's own principals (role, tenant relation, lineage and feature state carried in the bundle) | done | `crates/vf-pcf/tests/replay_every_finding.rs`: a triager with a different scope, names, vault and ledger reproduces 10/10 findings on the vulnerable twin, 0/10 on the fixed twin; tampering and untrusted signers rejected. Live: the same through the CLI |
+| Principal app identity (`attributes`, `{attacker.username}`) | done | needed so replays work with other people's principal names |
+| Numeric CVSS 4.0 score + rating | next | |
+| Caveat-first report + VRT mapping | next | |
+| Infrastructure Kit (callback + webhook receiver + mail sink), Session Keeper | next | |
+
+## Phase 2b onward
+
+Tracked here as each phase starts. Order: 2b (knowledge base), 3 (Access Lattice + Flow Graph: find the lab bugs with no hand-written tests), 3b (tool fabric), 3c (recon, ranking, coverage, supervisor, readiness), 4 (intent mining), 4b (Brain v1), 4c (Method Engine), 5 (policy learning), 6 (workflow learning).
