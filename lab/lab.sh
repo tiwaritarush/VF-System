@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# vf lab: one command to start, check and stop the lab.
+#
+#   ./lab/lab.sh up             twins in Docker (vulnerable :8081, fixed :8082)
+#   ./lab/lab.sh up --native    twins as local processes (no Docker needed)
+#   ./lab/lab.sh up --all       twins + Juice Shop (:3000), VAmPI (:5000), crAPI (:8888, mail :8025)
+#   ./lab/lab.sh status         health of everything that should be running
+#   ./lab/lab.sh reset          reseed both twins
+#   ./lab/lab.sh test           twin checks: fix points, per-scenario behavior, differential corpus
+#   ./lab/lab.sh down           stop everything this script started
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+LAB="$ROOT/lab"
+DATA="$LAB/.data"
+CRAPI_TAG="v1.1.6"                         # crAPI compose file is fetched at this git tag
+CRAPI_VERSION="${CRAPI_VERSION:-latest}"   # crAPI image tag; set to a pinned tag you've checked on Docker Hub
+mkdir -p "$DATA"
+
+say() { printf '\033[1m%s\033[0m\n' "$*"; }
+need() { command -v "$1" >/dev/null 2>&1 || { echo "needs $1" >&2; exit 2; }; }
+
+wait_for() { # url, name
+  for _ in $(seq 1 60); do
+    if curl -fsS --max-time 2 "$1" >/dev/null 2>&1; then echo "  up: $2 ($1)"; return 0; fi
+    sleep 1
+  done
+  echo "  NOT UP: $2 ($1)" >&2; return 1
+}
+
+up_native() {
+  need cargo
+  say "building twinlab"
+  (cd "$ROOT" && cargo build --release -q -p twinlab)
+  for v in vulnerable fixed; do
+    local port=8081; [[ $v == fixed ]] && port=8082
+    if [[ -f "$DATA/twinlab-$v.pid" ]] && kill -0 "$(cat "$DATA/twinlab-$v.pid")" 2>/dev/null; then
+      echo "  already running: $v"; continue
+    fi
+    nohup "$ROOT/target/release/twinlab" --variant "$v" --port "$port" >"$DATA/twinlab-$v.log" 2>&1 &
+    echo $! >"$DATA/twinlab-$v.pid"
+  done
+}
+
+fetch_crapi() {
+  if [[ ! -f "$DATA/crapi/deploy/docker/docker-compose.yml" ]]; then
+    say "fetching crAPI compose file at $CRAPI_TAG"
+    rm -rf "$DATA/crapi"
+    git clone -q --depth 1 --branch "$CRAPI_TAG" --filter=blob:none --sparse https://github.com/OWASP/crAPI.git "$DATA/crapi"
+    git -C "$DATA/crapi" sparse-checkout set deploy/docker
+  fi
+}
+
+cmd_up() {
+  local mode=docker all=0
+  for a in "$@"; do
+    case $a in --native) mode=native ;; --all) all=1 ;; *) echo "unknown flag $a" >&2; exit 2 ;; esac
+  done
+  if [[ $mode == native ]]; then
+    [[ $all == 1 ]] && { echo "--all needs Docker" >&2; exit 2; }
+    up_native
+  else
+    need docker
+    say "starting twins (docker compose)"
+    local profile=(); [[ $all == 1 ]] && profile=(--profile third-party)
+    docker compose -f "$LAB/compose.yaml" "${profile[@]}" up -d --build
+    if [[ $all == 1 ]]; then
+      fetch_crapi
+      say "starting crAPI (images: $CRAPI_VERSION)"
+      (cd "$DATA/crapi/deploy/docker" && VERSION="$CRAPI_VERSION" LISTEN_IP=127.0.0.1 docker compose -p vf-crapi up -d)
+    fi
+  fi
+  echo "$mode" >"$DATA/mode"; echo "$all" >"$DATA/all"
+  cmd_status
+}
+
+cmd_status() {
+  say "lab status"
+  local ok=0
+  wait_for http://127.0.0.1:8081/lab/health "twinlab vulnerable" || ok=1
+  wait_for http://127.0.0.1:8082/lab/health "twinlab fixed" || ok=1
+  if [[ "$(cat "$DATA/all" 2>/dev/null || echo 0)" == 1 ]]; then
+    wait_for http://127.0.0.1:3000/ "Juice Shop" || ok=1
+    wait_for http://127.0.0.1:5000/ "VAmPI" || ok=1
+    wait_for http://127.0.0.1:8888/ "crAPI" || ok=1
+  fi
+  return $ok
+}
+
+cmd_reset() {
+  for p in 8081 8082; do curl -fsS -X POST "http://127.0.0.1:$p/lab/reset" && echo "  reset :$p"; done
+}
+
+cmd_down() {
+  local mode; mode="$(cat "$DATA/mode" 2>/dev/null || echo docker)"
+  if [[ $mode == native ]]; then
+    for v in vulnerable fixed; do
+      [[ -f "$DATA/twinlab-$v.pid" ]] && kill "$(cat "$DATA/twinlab-$v.pid")" 2>/dev/null || true
+      rm -f "$DATA/twinlab-$v.pid"
+    done
+  else
+    docker compose -f "$LAB/compose.yaml" --profile third-party down
+    [[ -d "$DATA/crapi/deploy/docker" ]] && (cd "$DATA/crapi/deploy/docker" && docker compose -p vf-crapi down) || true
+  fi
+  rm -f "$DATA/mode" "$DATA/all"
+  say "lab stopped"
+}
+
+cmd_test() {
+  (cd "$ROOT" && cargo test -p twinlab)
+}
+
+case "${1:-}" in
+  up) shift; cmd_up "$@" ;;
+  status) cmd_status ;;
+  reset) cmd_reset ;;
+  down) cmd_down ;;
+  test) cmd_test ;;
+  *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

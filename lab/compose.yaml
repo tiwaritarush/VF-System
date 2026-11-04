@@ -1,0 +1,33 @@
+# vf lab. Start with ./lab/lab.sh up (twins) or ./lab/lab.sh up --all (twins + third-party apps).
+# Everything listens on 127.0.0.1 only.
+name: vf-lab
+
+services:
+  twinlab-vulnerable:
+    build: { context: .., dockerfile: lab/twinlab/Dockerfile }
+    image: vf/twinlab:dev
+    command: ["--variant", "vulnerable"]
+    ports: ["127.0.0.1:8081:8080"]
+
+  twinlab-fixed:
+    image: vf/twinlab:dev
+    command: ["--variant", "fixed"]
+    ports: ["127.0.0.1:8082:8080"]
+    depends_on: [twinlab-vulnerable]
+
+  # Third-party apps (recall, not twin precision). Built from source at pinned commits.
+  juice-shop:
+    profiles: ["third-party"]
+    build: https://github.com/juice-shop/juice-shop.git#aa81d67fdeb83d497d29912f5f632da0c392dc44 # v20.3.0
+    image: vf/juice-shop:v20.3.0
+    ports: ["127.0.0.1:3000:3000"]
+
+  vampi:
+    profiles: ["third-party"]
+    build: https://github.com/erev0s/VAmPI.git#f16052dce83f05847133ec98f01c5193a41de7d8
+    image: vf/vampi:f16052d
+    environment: { vulnerable: "1", tokentimetolive: "3600" }
+    ports: ["127.0.0.1:5000:5000"]
+
+# crAPI ships its own multi-service compose file; lab.sh fetches it at a pinned tag and runs it
+# as a separate project (vf-crapi). See lab/README.md.

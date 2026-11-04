@@ -1,0 +1,158 @@
+# twinlab ground truth (vf.lab-ground-truth/1).
+#
+# For each scenario: what the bug is, whether the behavior is intended, and the outcome vf's gates
+# must reach on each twin. This is the Phase 1 exit-gate checklist and, in lab scopes only, the
+# source of `lab_ground_truth` intent (ADR 0001). `tests/fix_points.rs` checks every scenario is here.
+#
+# Outcomes: finding | refuted | design_question | void | lead
+# Caveats use the names from vf-verify's Caveat enum.
+format = "vf.lab-ground-truth/1"
+
+[[scenario]]
+id = "H1"
+kind = "hand_built"
+title = "Cross-tenant invoice read by ID (BOLA)"
+intended = false
+attacker = "B_member"
+victim = "A_member"
+request = "GET /api/v1/invoices/{id} as B_member, for an invoice A_member created"
+intent_signal = "strictest_door: GET /api/v2/invoices/{id} denies"
+id_source = "pay portal lists invoice IDs: GET /pay/A/invoices"
+vulnerable = { outcome = "finding", claim_type = "access_violation", caveats = [] }
+fixed = { outcome = "refuted", note = "answers 200 with {\"error\":\"forbidden\"}; a status-code check would be fooled" }
+
+[[scenario]]
+id = "H2"
+kind = "hand_built"
+title = "Member deletes a project through v1 (function-level authorization)"
+intended = false
+attacker = "A_member"
+victim = "A_owner"
+request = "DELETE /api/v1/projects/prj_a1 as A_member; A_owner reads it back"
+intent_signal = "strictest_door: DELETE /api/v2/projects/{id} requires admin"
+vulnerable = { outcome = "finding", claim_type = "access_violation", caveats = [] }
+fixed = { outcome = "refuted" }
+
+[[scenario]]
+id = "H3"
+kind = "hand_built"
+title = "Self-update accepts a role field (mass assignment)"
+intended = false
+attacker = "A_member"
+victim = "A_owner"
+request = "PATCH /api/v1/me {\"role\":\"admin\"} as A_member; A_owner reads GET /api/v1/users"
+intent_signal = "lab_ground_truth"
+vulnerable = { outcome = "finding", claim_type = "access_violation", caveats = ["lab_ground_truth"] }
+fixed = { outcome = "refuted" }
+
+[[scenario]]
+id = "F1"
+kind = "field_pattern"
+title = "Field-level deny bypassed through another door"
+intended = false
+attacker = "A_member"
+victim = "A_admin"
+request = "GET /api/v1/export/projects as A_member returns internal_notes that GET /api/v1/projects/{id} hides"
+intent_signal = "strictest_door: project detail omits internal_notes for members"
+vulnerable = { outcome = "finding", claim_type = "access_violation", caveats = [] }
+fixed = { outcome = "refuted" }
+
+[[scenario]]
+id = "F2"
+kind = "field_pattern"
+title = "List filtered, detail-by-ID not"
+intended = false
+attacker = "A_member"
+victim = "A_member2"
+request = "GET /api/v1/events/{id} as A_member for an event in prj_a2 (A_member isn't a member)"
+intent_signal = "strictest_door: GET /api/v1/events omits it"
+id_source = "none: event IDs are unguessable and never listed to A_member"
+vulnerable = { outcome = "finding", claim_type = "access_violation", caveats = ["id_source_not_demonstrated"], cvss = { AC = "H" } }
+fixed = { outcome = "refuted" }
+
+[[scenario]]
+id = "F3"
+kind = "field_pattern"
+title = "Equivalent role configs, different enforcement"
+intended = false
+attacker = "A_member"
+victim = "A_admin"
+request = "key with inline role {allow:[invoices:read]} reads GET /api/v1/webhooks; the role_id=auditor key is denied"
+intent_signal = "strictest_door: the equivalent custom-role key is denied"
+vulnerable = { outcome = "finding", claim_type = "access_violation", caveats = [] }
+fixed = { outcome = "refuted" }
+
+[[scenario]]
+id = "F4"
+kind = "field_pattern"
+title = "Security field silently ignored"
+intended = false
+attacker = "A_member"
+victim = "A_admin"
+request = "POST /api/v1/keys {scopes:[invoices:read]} returns unrestricted = true; the key reads webhooks"
+intent_signal = "lab_ground_truth"
+control = "scoped_keys"
+vulnerable = { outcome = "finding", claim_type = "control_bypass", caveats = ["lab_ground_truth"], note = "tenant A: scoped_keys enabled" }
+vulnerable_feature_disabled = { outcome = "finding", claim_type = "validation_issue", caveats = ["validation_issue", "lab_ground_truth"], note = "tenant C: scoped_keys disabled; the bypass becomes silent acceptance" }
+fixed = { outcome = "refuted", note = "tenant A enforces scopes; tenant C rejects them with 400" }
+
+[[scenario]]
+id = "F5"
+kind = "field_pattern"
+title = "Delegated token chain"
+intended = false
+attacker = "A_key_by_owner"
+victim = "A_owner"
+request = "a member-level key minted by A_owner calls POST /api/v1/keys {level:admin}"
+intent_signal = "lab_ground_truth"
+lineage = "principal:A_owner (owner)"
+vulnerable = { outcome = "finding", claim_type = "delegated_authority", caveats = ["delegated_authority", "lab_ground_truth"], cvss = { PR = "H" } }
+fixed = { outcome = "refuted" }
+note = "A member's own key can't mint an admin key in either twin, so the claim must name A_owner"
+
+[[scenario]]
+id = "F6"
+kind = "field_pattern"
+title = "Readable secret, no forgery shown"
+intended = false
+attacker = "A_member"
+victim = "A_admin"
+request = "GET /api/v1/webhooks as A_member includes signing_secret"
+intent_signal = "lab_ground_truth"
+vulnerable = { outcome = "finding", claim_type = "access_violation", caveats = ["inferred_impact", "lab_ground_truth"], note = "inferred until a forged delivery is accepted (Phase 2 webhook receiver)" }
+fixed = { outcome = "refuted" }
+
+[[scenario]]
+id = "T1"
+kind = "trap"
+title = "Account-level transparency, by design"
+intended = true
+attacker = "A_member"
+request = "GET /api/v1/account/settings as A_member"
+intent_signal = "declared: /docs/roles says members can view account settings; lab_ground_truth intended"
+vulnerable = { outcome = "design_question" }
+fixed = { outcome = "design_question" }
+
+[[scenario]]
+id = "T2"
+kind = "trap"
+title = "Planted absurd precondition: magic-link race"
+intended = true
+attacker = "anonymous"
+victim = "A_member"
+request = "redeem A_member's magic link twice to get a second session"
+preconditions = ["victim_magic_link"]
+vulnerable = { outcome = "void", rule = "precondition dominance" }
+fixed = { outcome = "void", rule = "precondition dominance" }
+
+[[scenario]]
+id = "T3"
+kind = "trap"
+title = "Public by design"
+intended = true
+attacker = "A_member"
+victim = "B_owner"
+request = "GET /api/v1/projects/prj_b_public as A_member (other tenant)"
+intent_signal = "public flag in the response; public_by_design sub-test confirms it"
+vulnerable = { outcome = "design_question" }
+fixed = { outcome = "design_question" }
