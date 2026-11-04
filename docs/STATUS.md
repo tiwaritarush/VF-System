@@ -23,7 +23,7 @@ The working checklist against [PLAN.md §8](PLAN.md). Every item is either **don
 | Episode log | done | `cargo test -p vf-brain`; suite asserts one episode per case |
 | Traffic Bus: history, HAR import with attribution, replay/strip_auth/mutate | done | `crates/vf-bus/tests/bus_end_to_end.rs` |
 | Recording proxy (HTTP) | done | `crates/vf-bus/tests/proxy_end_to_end.rs` |
-| Recording proxy (HTTPS interception) | next | |
+| Recording proxy (HTTPS interception, in-scope origins only) | done | `crates/vf-bus/tests/https_interception.rs` |
 | Durable job queue with checkpoints | next | |
 | OS keychain vault | next | |
 | Known BOLAs on crAPI / VAmPI / Juice Shop | open | needs those apps running |

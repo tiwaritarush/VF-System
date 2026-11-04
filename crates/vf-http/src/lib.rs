@@ -198,8 +198,22 @@ pub struct Client {
 
 impl Client {
     pub fn new(scope: ScopeFile, vault: Arc<dyn Vault>) -> Result<Self, HttpError> {
+        Self::with_roots(scope, vault, &[])
+    }
+
+    /// Like `new`, also trusting the given PEM root certificates. Only for `lab` scopes, e.g. a lab target
+    /// with its own CA; an `authorized` scope uses the system roots alone.
+    pub fn with_roots(scope: ScopeFile, vault: Arc<dyn Vault>, roots_pem: &[Vec<u8>]) -> Result<Self, HttpError> {
         let env = scope.scope.environment;
+        if !roots_pem.is_empty() && env != Environment::Lab {
+            return Err(HttpError::Transport("extra root certificates are only allowed for lab scopes".into()));
+        }
+        let mut roots = Vec::new();
+        for pem in roots_pem {
+            roots.push(reqwest::Certificate::from_pem(pem).map_err(|e| HttpError::Transport(e.to_string()))?);
+        }
         let http = reqwest::Client::builder()
+            .tls_certs_merge(roots)
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(30))

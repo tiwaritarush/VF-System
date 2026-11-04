@@ -241,6 +241,16 @@ enum BusCmd {
         listen: String,
         #[arg(long, default_value = ".vf/history.sqlite")]
         db: PathBuf,
+        /// Where vf's local interception CA lives (created on first use). Import `ca.cert.pem` into the
+        /// browser profile you use with the proxy, and nowhere else.
+        #[arg(long, default_value = ".vf/ca")]
+        ca_dir: PathBuf,
+        /// Plain HTTP only: refuse CONNECT instead of intercepting HTTPS.
+        #[arg(long)]
+        no_https: bool,
+        /// Extra PEM root certificate the target uses (lab scopes only), e.g. a lab app's own CA.
+        #[arg(long)]
+        target_root: Vec<PathBuf>,
         #[command(flatten)]
         target: Target,
     },
@@ -340,15 +350,28 @@ fn bus(cmd: BusCmd) -> Result<String, Fail> {
             out.push_str(&String::from_utf8_lossy(&x.resp_body[..x.resp_body.len().min(2000)]));
             Ok(out)
         }
-        BusCmd::Proxy { listen, db, target } => {
+        BusCmd::Proxy { listen, db, ca_dir, no_https, target_root, target } => {
             let l = live(&target)?;
             let scope = l.kernel.scope().clone();
             let vault: std::sync::Arc<dyn vf_http::Vault> = std::sync::Arc::new(
                 vf_http::FileVault::load(&target.vault, scope.scope.environment).map_err(|e| Fail(e.to_string(), 1))?,
             );
+            let client = if target_root.is_empty() {
+                l.client
+            } else {
+                let roots = target_root.iter().map(|p| io(std::fs::read(p), p)).collect::<Result<Vec<_>, _>>()?;
+                vf_http::Client::with_roots(scope.clone(), vault.clone(), &roots).map_err(|e| Fail(e.to_string(), 1))?
+            };
+            let ca = if no_https {
+                None
+            } else {
+                Some(std::sync::Arc::new(
+                    vf_bus::tls::InterceptionCa::load_or_create(&ca_dir).map_err(|e| Fail(e.to_string(), 2))?,
+                ))
+            };
             let state = std::sync::Arc::new(tokio::sync::Mutex::new(vf_bus::proxy::ProxyState {
                 kernel: l.kernel,
-                client: l.client,
+                client,
                 ledger: l.ledger,
                 history: open_history(&db)?,
                 scope,
@@ -358,17 +381,23 @@ fn bus(cmd: BusCmd) -> Result<String, Fail> {
             runtime()?.block_on(async move {
                 let listener =
                     tokio::net::TcpListener::bind(&listen).await.map_err(|e| Fail(format!("{listen}: {e}"), 2))?;
+                let https = match &ca {
+                    Some(_) => format!(
+                        "HTTPS intercepted for in-scope origins; trust {} in that browser profile only",
+                        ca_dir.join("ca.cert.pem").display()
+                    ),
+                    None => "HTTP only".into(),
+                };
                 eprintln!(
-                    "vf proxy on http://{listen} (HTTP only). Recording to {} and {}. Ctrl-C to stop.",
+                    "vf proxy on http://{listen} ({https}). Recording to {} and {}. Ctrl-C to stop.",
                     db.display(),
                     ledger_path.display()
                 );
-                axum::serve(listener, vf_bus::proxy::router(state))
-                    .with_graceful_shutdown(async {
-                        let _ = tokio::signal::ctrl_c().await;
-                    })
-                    .await
-                    .map_err(|e| Fail(e.to_string(), 2))
+                vf_bus::proxy::serve(listener, state, ca, async {
+                    let _ = tokio::signal::ctrl_c().await;
+                })
+                .await
+                .map_err(|e| Fail(e.to_string(), 2))
             })?;
             Ok("proxy stopped".into())
         }

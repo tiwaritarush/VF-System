@@ -23,9 +23,16 @@ chrono.workspace = true
 thiserror.workspace = true
 axum.workspace = true
 tokio.workspace = true
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem", "x509-parser"] }
+rustls = "0.23"
+tokio-rustls = "0.26"
+time = "0.3.45"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio", "server", "http1", "server-auto"] }
 
 [dev-dependencies]
 twinlab.workspace = true
+tower.workspace = true
 reqwest = { workspace = true, features = ["json"] }
 
 [lints]

@@ -19,7 +19,6 @@ vf-ledger.workspace = true
 vf-exec.workspace = true
 vf-brain.workspace = true
 vf-bus.workspace = true
-axum.workspace = true
 vf-http.workspace = true
 tokio.workspace = true
 getrandom.workspace = true

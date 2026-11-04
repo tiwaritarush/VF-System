@@ -65,7 +65,9 @@ Every write in the suite is auto-approved with `--approve lab`, which `vf` refus
 target/release/vf bus proxy --listen 127.0.0.1:8899 --scope lab/.data/scope.vulnerable.toml --trusted lab/.data/trusted --vault lab/.data/lab.vault.toml
 ```
 
-Set `127.0.0.1:8899` as the HTTP proxy in a separate browser profile. Requests are recorded only when they're in scope and carry a test account's credential (`Bearer lab-<name>`); everything else gets a 403 from the proxy. Then `vf bus list`, `vf bus show <id>` and `vf bus replay <id> --as B_member` work on what you recorded. HTTPS interception isn't enabled yet; the twins are plain HTTP.
+Set `127.0.0.1:8899` as the HTTP proxy in a separate browser profile. Requests are recorded only when they're in scope and carry a test account's credential (`Bearer lab-<name>`); everything else gets a 403 from the proxy. Then `vf bus list`, `vf bus show <id>` and `vf bus replay <id> --as B_member` work on what you recorded.
+
+For HTTPS targets the proxy intercepts in-scope origins with a local CA it creates in `.vf/ca` on first use: import `.vf/ca/ca.cert.pem` into that browser profile only. A CONNECT to an out-of-scope origin is refused before any TLS. `--no-https` turns interception off.
 
 ### How "differ only by the fix" is checked
 

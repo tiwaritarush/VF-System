@@ -9,7 +9,10 @@
 //!   only ever sends vault credentials. Other cookies from the browser are dropped (Phase 1 limitation).
 //! - The kernel still arms, scope-checks and budgets every request. A write was performed by the person
 //!   at the browser, so that click is the per-action approval; it's ledgered as `operator (manual browser)`.
-//! - HTTPS interception (CONNECT) isn't enabled yet: CONNECT gets 501.
+//! - HTTPS: with an [`InterceptionCa`], a CONNECT to an **in-scope** origin is intercepted: the proxy
+//!   finishes TLS with the browser using a leaf certificate from vf's local CA and handles each request
+//!   inside exactly like plain HTTP. A CONNECT to an out-of-scope origin is refused before any TLS, and
+//!   nothing is tunneled. Without a CA, CONNECT gets 501.
 
 use std::sync::Arc;
 
@@ -30,6 +33,7 @@ use vf_policy::{Approval, Denied, Kernel, RequestIntent};
 
 use crate::har::{Attribution, attribute};
 use crate::history::{CREDENTIAL_HEADERS, History, NewExchange, Source};
+use crate::tls::InterceptionCa;
 
 pub const MAX_REQUEST_BODY: usize = 10 * 1024 * 1024;
 
@@ -185,4 +189,94 @@ async fn handle(State(state): State<Shared>, req: Request) -> Response {
     out.insert("x-vf-proxy", HeaderValue::from_static("recorded"));
     let status = StatusCode::from_u16(x.status).unwrap_or(StatusCode::BAD_GATEWAY);
     (status, out, Body::from(x.bytes)).into_response()
+}
+
+/// Serve the proxy on `listener` until `shutdown` resolves. With `ca`, CONNECT to in-scope origins is
+/// intercepted; without it, CONNECT gets 501.
+pub async fn serve(
+    listener: tokio::net::TcpListener,
+    state: Shared,
+    ca: Option<Arc<InterceptionCa>>,
+    shutdown: impl std::future::Future<Output = ()>,
+) -> std::io::Result<()> {
+    tokio::pin!(shutdown);
+    loop {
+        let (stream, _) = tokio::select! {
+            r = listener.accept() => r?,
+            () = &mut shutdown => return Ok(()),
+        };
+        let (state, ca) = (state.clone(), ca.clone());
+        tokio::spawn(async move {
+            let svc = hyper::service::service_fn(move |req: hyper::Request<hyper::body::Incoming>| {
+                let (state, ca) = (state.clone(), ca.clone());
+                async move { Ok::<_, std::convert::Infallible>(dispatch(state, ca, req).await) }
+            });
+            let _ = hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new())
+                .serve_connection_with_upgrades(hyper_util::rt::TokioIo::new(stream), svc)
+                .await;
+        });
+    }
+}
+
+async fn dispatch(
+    state: Shared,
+    ca: Option<Arc<InterceptionCa>>,
+    req: hyper::Request<hyper::body::Incoming>,
+) -> Response {
+    if req.method() == axum::http::Method::CONNECT {
+        return connect(state, ca, req).await;
+    }
+    handle(State(state), req.map(Body::new)).await
+}
+
+async fn connect(
+    state: Shared,
+    ca: Option<Arc<InterceptionCa>>,
+    req: hyper::Request<hyper::body::Incoming>,
+) -> Response {
+    let Some(ca) = ca else {
+        return refuse(StatusCode::NOT_IMPLEMENTED, "HTTPS interception isn't enabled (start the proxy with a CA)");
+    };
+    let Some(auth) = req.uri().authority().cloned() else {
+        return refuse(StatusCode::BAD_REQUEST, "CONNECT needs host:port");
+    };
+    let host = auth.host().trim_matches(['[', ']']).to_string();
+    let port = auth.port_u16().unwrap_or(443);
+    {
+        let mut st = state.lock().await;
+        if !st.scope.origin_in_scope("https", &host, port) {
+            let _ =
+                st.ledger.append(Kind::Note, json!({"event": "proxy_blocked", "reason": "out_of_scope", "host": host}));
+            return refuse(StatusCode::FORBIDDEN, "out of scope; vf doesn't intercept or tunnel it");
+        }
+    }
+    let cfg = match ca.server_config(&host) {
+        Ok(c) => c,
+        Err(e) => return refuse(StatusCode::INTERNAL_SERVER_ERROR, &format!("certificate for {host}: {e}")),
+    };
+    let authority = if host.contains(':') { format!("[{host}]:{port}") } else { format!("{host}:{port}") };
+    tokio::spawn(async move {
+        let Ok(upgraded) = hyper::upgrade::on(req).await else { return };
+        let Ok(tls) = tokio_rustls::TlsAcceptor::from(cfg).accept(hyper_util::rt::TokioIo::new(upgraded)).await else {
+            return;
+        };
+        let svc = hyper::service::service_fn(move |inner: hyper::Request<hyper::body::Incoming>| {
+            let (state, authority) = (state.clone(), authority.clone());
+            async move {
+                let pq = inner.uri().path_and_query().map(|p| p.as_str().to_string()).unwrap_or_else(|| "/".into());
+                let (mut parts, body) = inner.into_parts();
+                let resp = match format!("https://{authority}{pq}").parse() {
+                    Ok(uri) => {
+                        parts.uri = uri;
+                        handle(State(state), Request::from_parts(parts, Body::new(body))).await
+                    }
+                    Err(_) => refuse(StatusCode::BAD_REQUEST, "bad request target"),
+                };
+                Ok::<_, std::convert::Infallible>(resp)
+            }
+        });
+        let _ =
+            hyper::server::conn::http1::Builder::new().serve_connection(hyper_util::rt::TokioIo::new(tls), svc).await;
+    });
+    StatusCode::OK.into_response()
 }

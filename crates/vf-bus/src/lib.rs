@@ -7,7 +7,8 @@
 //! - [`replay`]: `replay(as=B)`, `strip_auth`, `mutate`, all through the kernel. Comparisons are leads,
 //!   never findings.
 //!
-//! - [`proxy`]: the recording proxy for a browser you drive by hand (HTTP; HTTPS interception is next).
+//! - [`proxy`]: the recording proxy for a browser you drive by hand, HTTP and HTTPS.
+//! - [`tls`]: the local interception CA (HTTPS for in-scope origins only).
 //!
 //! Browser capture (Phase 3) and tool egress (Phase 3b) join later.
 
@@ -16,3 +17,4 @@ pub mod history;
 pub mod proxy;
 pub mod replay;
 pub mod template;
+pub mod tls;

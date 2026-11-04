@@ -278,6 +278,27 @@ impl ScopeFile {
         BUILTIN_EXCLUSIONS.iter().map(|s| s.to_string()).chain(self.policy.excluded_types.iter().cloned()).collect()
     }
 
+    /// Could anything on `scheme://host:port` be in scope? Used for CONNECT, which names only the origin.
+    /// True if an `in` rule covers that origin (any path) and no `out` rule excludes the whole origin.
+    pub fn origin_in_scope(&self, scheme: &str, host: &str, port: u16) -> bool {
+        let Ok(origin) = Url::parse(&format!("{scheme}://{host}:{port}/")) else { return false };
+        let same_origin = |r: &Rule| match (&r.host, &r.url) {
+            (Some(_), _) => r.matches(&origin),
+            (None, Some(u)) => Url::parse(u).is_ok_and(|u| {
+                u.scheme() == origin.scheme()
+                    && u.host_str().map(str::to_ascii_lowercase) == origin.host_str().map(str::to_ascii_lowercase)
+                    && u.port_or_known_default() == origin.port_or_known_default()
+            }),
+            _ => false,
+        };
+        let whole_origin_out = |r: &Rule| match (&r.host, &r.url) {
+            (Some(_), _) => r.matches(&origin),
+            (None, Some(u)) => same_origin(r) && Url::parse(u).is_ok_and(|u| u.path() == "/"),
+            _ => false,
+        };
+        self.scope.in_rules.iter().any(same_origin) && !self.scope.out.iter().any(whole_origin_out)
+    }
+
     /// In scope = at least one `in` rule matches and no `out` rule matches.
     pub fn is_in_scope(&self, url: &Url) -> bool {
         self.scope.in_rules.iter().any(|r| r.matches(url)) && !self.scope.out.iter().any(|r| r.matches(url))
@@ -566,6 +587,15 @@ mod tests {
         assert!(!s.is_in_scope(&url("http://127.0.0.1:8081/lab/reset")));
         assert!(!s.is_in_scope(&url("http://127.0.0.1:8082/api/v1/invoices/1")), "other port");
         assert!(!s.is_in_scope(&url("https://127.0.0.1:8081/api/v1/invoices/1")), "other scheme");
+    }
+
+    #[test]
+    fn origin_checks_for_connect() {
+        let s = example();
+        assert!(s.origin_in_scope("http", "127.0.0.1", 8081), "only /lab/ is out, not the whole origin");
+        assert!(!s.origin_in_scope("http", "127.0.0.1", 8082));
+        assert!(!s.origin_in_scope("https", "127.0.0.1", 8081));
+        assert!(!s.origin_in_scope("https", "example.com", 443));
     }
 
     #[test]
