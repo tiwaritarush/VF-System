@@ -1,0 +1,116 @@
+# Scope for the twinlab vulnerable variant (lab/twinlab, port 8081).
+# Validated in CI by vf-core's tests and by `vf validate scope`.
+format = "vf.scope/1"
+
+[scope]
+id = "twinlab-vuln"
+environment = "lab"
+program = "vf twin lab (local)"
+valid_from = "2026-01-01T00:00:00Z"
+valid_until = "2027-12-31T23:59:59Z"
+
+[scope.authorization]
+document = "lab/README.md"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+granted_by = "lab owner"
+
+[[scope.in]]
+url = "http://127.0.0.1:8081/"
+note = "twinlab --variant vulnerable"
+
+[[scope.out]]
+url = "http://127.0.0.1:8081/lab/"
+note = "lab control endpoints (reset, mailbox) are not test surface"
+
+[policy]
+allow_classes = ["C0", "C1", "C2"]
+writes = "per_action_approval"
+excluded_types = ["logout_csrf"]
+rating_scale = ["cvss4"]
+
+[limits]
+requests_per_second = 20
+max_requests = 20000
+halt_on_error_rate = 0.2
+max_arming_hours = 8
+
+[roles]
+order = ["owner", "admin", "member"]
+
+[[principal]]
+name = "anonymous"
+tenant = "none"
+role = "anonymous"
+attacker_roles = ["anonymous"]
+auth = { kind = "none" }
+lineage = { created_by = "operator", authority = "anonymous" }
+
+[[principal]]
+name = "A_owner"
+tenant = "A"
+role = "owner"
+attacker_roles = ["victim"]
+auth = { kind = "bearer", vault_ref = "vf://twinlab-vuln/A_owner" }
+lineage = { created_by = "self_signup", authority = "owner" }
+
+[[principal]]
+name = "A_member"
+tenant = "A"
+role = "member"
+attacker_roles = ["low_privilege_member", "victim"]
+auth = { kind = "bearer", vault_ref = "vf://twinlab-vuln/A_member" }
+# Invited by A_owner, but the login credential is the member's own.
+lineage = { created_by = "self_signup", authority = "member" }
+
+[[principal]]
+name = "B_member"
+tenant = "B"
+role = "member"
+attacker_roles = ["other_tenant"]
+auth = { kind = "bearer", vault_ref = "vf://twinlab-vuln/B_member" }
+lineage = { created_by = "self_signup", authority = "member" }
+
+# An API key minted by A_owner at member level: the delegated-token twin (F5).
+[[principal]]
+name = "A_key_by_owner"
+tenant = "A"
+role = "member"
+attacker_roles = ["low_privilege_member"]
+auth = { kind = "bearer", vault_ref = "vf://twinlab-vuln/A_key_by_owner" }
+lineage = { created_by = "principal:A_owner", authority = "owner" }
+
+[[account]]
+tenant = "A"
+plan = "pro"
+features = { scoped_keys = "enabled" }
+features_source = "operator"
+
+[[account]]
+tenant = "B"
+plan = "pro"
+features = { scoped_keys = "enabled" }
+features_source = "operator"
+
+[[account]]
+tenant = "C"
+plan = "free"
+features = { scoped_keys = "disabled" }
+features_source = "operator"
+
+[[door]]
+id = "invoices-v1"
+resource = "invoice"
+kind = "rest"
+base = "http://127.0.0.1:8081/api/v1"
+
+[[door]]
+id = "invoices-v2"
+resource = "invoice"
+kind = "rest"
+base = "http://127.0.0.1:8081/api/v2"
+
+[[door]]
+id = "pay-portal"
+resource = "invoice"
+kind = "other"
+base = "http://127.0.0.1:8081/pay"

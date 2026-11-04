@@ -1,0 +1,41 @@
+# Library sub-test (v0): can the attacker learn the invoice ID?
+# The public pay portal lists open invoice IDs per tenant. If the attacker sees the ID there,
+# `id_source_unknown` is ruled out and AC stays L. If not, it's confirmed and AC becomes H.
+format = "vf.test/1"
+
+[test]
+id = "lib.v0.id-source.pay-portal"
+kind = "subtest"
+title = "Invoice ID listed on the public pay portal"
+oracle_class = "canary_cross_principal"
+vuln_type = "bola"
+claim = "{attacker} can learn invoice {invoice_id} from the pay portal"
+attacker = { kind = "other_tenant", principal = "{attacker}" }
+asset = { resource = "invoice", owner = "{owner}" }
+claimed = "read:invoice@{owner}"
+
+# Sub-test parameters are bound from the parent candidate at run time.
+[params]
+owner = { type = "principal" }
+attacker = { type = "principal" }
+invoice_id = { type = "string" }
+tenant = { type = "string" }
+portal = { type = "door", value = "pay-portal" }
+
+[[step]]
+id = "list"
+role = "probe"
+as = "{attacker}"
+door = "{portal}"
+method = "GET"
+path = "/{tenant}/invoices"
+expect = { oracle = "value_present", value = "{invoice_id}" }
+
+[subtest]
+limitation = "id_source_unknown"
+kind = "precondition_probe"
+confirmed_if = "not_fired"
+
+[replay]
+clean_sessions = 1
+attempts = 1

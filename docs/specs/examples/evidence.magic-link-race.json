@@ -1,0 +1,78 @@
+{
+  "format": "vf.evidence/1",
+  "scope_id": "twinlab-vuln",
+  "environment": "lab",
+  "subtest_library": "v0",
+  "candidate": {
+    "id": "lab.t2.magic-link-race#run-0001",
+    "claim": "An attacker holding A_member's magic link can race A_member to obtain a second session",
+    "oracle_class": "session_cross_principal",
+    "vuln_type": "race_condition",
+    "attacker": {
+      "kind": "anonymous",
+      "principal": "anonymous"
+    },
+    "victim": "A_member",
+    "asset": {
+      "resource": "session",
+      "owner": "A_member"
+    },
+    "control": null,
+    "preconditions": [
+      "internet",
+      "victim_magic_link"
+    ],
+    "claimed": "account:A_member"
+  },
+  "scope_check": {
+    "all_requests_in_scope": true,
+    "classes_allowed": true
+  },
+  "lineage": [],
+  "oracles": {
+    "baseline": {
+      "kind": "canary_present",
+      "fired": true,
+      "ledger_ref": "8ba8496a2525ae171ffd104d632dede6ef418d9b95962a9d88e2fcdbc8d48d24"
+    },
+    "crossing": {
+      "kind": "canary_present",
+      "fired": true,
+      "ledger_ref": "b3986952b145da5f0e4bd416f3b948e9864b57895675886c1deb83c16a9beadc"
+    },
+    "negative_control": {
+      "kind": "canary_present",
+      "fired": false,
+      "ledger_ref": "5430eeed859cad61d925097ec4f532461ccf1ab6b9802b09a313be1478a4d614"
+    }
+  },
+  "impact": {
+    "level": "observed",
+    "confidentiality": "high",
+    "integrity": "high",
+    "availability": "none",
+    "subsequent": {
+      "confidentiality": "none",
+      "integrity": "none",
+      "availability": "none"
+    }
+  },
+  "replay": {
+    "clean_session_runs": 2,
+    "attempts": 50,
+    "successes": 3,
+    "timing_window_required": true
+  },
+  "intent": [],
+  "subtests": [],
+  "open_questions": [],
+  "cleanup": {
+    "verified": true,
+    "credentials_obtained": false,
+    "credentials_rotated": false
+  },
+  "ledger_refs": [
+    "f029f5c2d8fc9742c97458f6083c45585f3d010cc258d731b03593077cd5f717",
+    "82bbeba8b392428f72666b0dd917fb5e095d4d13054cc160d02ee6ef3782e662"
+  ]
+}

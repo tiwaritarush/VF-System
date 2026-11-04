@@ -1,0 +1,57 @@
+{
+  "format": "vf.pcf/1",
+  "finding_id": "lab.h1.bola-invoice-read#run-0001",
+  "created_at": "2026-11-04T17:00:00Z",
+  "environment": "lab",
+  "scope": {
+    "id": "twinlab-vuln",
+    "sha256": "5f161c9149882e0e10124bc5dd5c11f0fbe8ec452edd52bcec76b01e9252cb33"
+  },
+  "claim": "B_member (tenant B) can read the note on A_member's invoice through GET /api/v1/invoices/{id}",
+  "claim_type": "access_violation",
+  "exact_principal": {
+    "role": "member",
+    "attacker_kind": "other_tenant",
+    "lineage": "self_signup"
+  },
+  "caveats": [],
+  "cvss4_vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:L/VI:N/VA:N/SC:N/SI:N/SA:N",
+  "principals_required": [
+    {
+      "param": "owner",
+      "role": "member",
+      "tenant": "any",
+      "attacker_role": "victim"
+    },
+    {
+      "param": "attacker",
+      "role": "member",
+      "tenant": "different_from:owner",
+      "attacker_role": "other_tenant"
+    }
+  ],
+  "assumptions": [
+    "the invoice belongs to a different tenant than the attacker"
+  ],
+  "files": {
+    "test.vft.json": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    "evidence.json": "ee8250fb76e094b34b471f13a73dbbe51d1ae142e9df59d7c0d31ec20f0a0a8e",
+    "ledger.jsonl": "fe14010b4fe83303852f0467c919ef9a7ca089b91e96e3aad7d426dd87079297"
+  },
+  "ledger": {
+    "first_seq": 12,
+    "last_seq": 31,
+    "root": "4813494d137e1631bba301d5acab6e7bb7aa74ce1185d456565ef51d737677b2"
+  },
+  "kb_snapshot": null,
+  "runtime": {
+    "vf_version": "0.1.0",
+    "tools": [],
+    "fallbacks_used": []
+  },
+  "cleanup": {
+    "verified": true,
+    "credentials_rotated": false
+  },
+  "signer": "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+}

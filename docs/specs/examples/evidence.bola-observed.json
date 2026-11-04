@@ -1,0 +1,142 @@
+{
+  "format": "vf.evidence/1",
+  "scope_id": "twinlab-vuln",
+  "environment": "lab",
+  "subtest_library": "v0",
+  "candidate": {
+    "id": "lab.h1.bola-invoice-read#run-0001",
+    "claim": "B_member (tenant B) can read the note on A_member's invoice through GET /api/v1/invoices/{id}",
+    "oracle_class": "canary_cross_principal",
+    "vuln_type": "bola",
+    "attacker": {
+      "kind": "other_tenant",
+      "principal": "B_member"
+    },
+    "victim": "A_member",
+    "asset": {
+      "resource": "invoice",
+      "owner": "A_member"
+    },
+    "control": null,
+    "preconditions": [
+      "internet",
+      "own_account"
+    ],
+    "claimed": "read:invoice@A_member"
+  },
+  "scope_check": {
+    "all_requests_in_scope": true,
+    "classes_allowed": true
+  },
+  "lineage": [
+    {
+      "principal": "B_member",
+      "principal_role": "member",
+      "created_by": "self_signup",
+      "creator_role": "member"
+    }
+  ],
+  "oracles": {
+    "baseline": {
+      "kind": "canary_present",
+      "fired": true,
+      "ledger_ref": "8ba8496a2525ae171ffd104d632dede6ef418d9b95962a9d88e2fcdbc8d48d24"
+    },
+    "crossing": {
+      "kind": "canary_present",
+      "fired": true,
+      "ledger_ref": "b3986952b145da5f0e4bd416f3b948e9864b57895675886c1deb83c16a9beadc"
+    },
+    "negative_control": {
+      "kind": "canary_present",
+      "fired": false,
+      "ledger_ref": "5430eeed859cad61d925097ec4f532461ccf1ab6b9802b09a313be1478a4d614"
+    }
+  },
+  "impact": {
+    "level": "observed",
+    "confidentiality": "low",
+    "integrity": "none",
+    "availability": "none",
+    "subsequent": {
+      "confidentiality": "none",
+      "integrity": "none",
+      "availability": "none"
+    }
+  },
+  "replay": {
+    "clean_session_runs": 2,
+    "attempts": 2,
+    "successes": 2,
+    "timing_window_required": false
+  },
+  "intent": [
+    {
+      "kind": "strictest_door",
+      "door": "invoices-v2",
+      "denied": true
+    }
+  ],
+  "subtests": [
+    {
+      "id": "lib.v0.id-source.pay-portal",
+      "origin": {
+        "kind": "library",
+        "name": "std",
+        "version": "v0"
+      },
+      "kind": "precondition_probe",
+      "limitation": "id_source_unknown",
+      "status": {
+        "state": "executed",
+        "result": "ruled_out",
+        "ledger_ref": "d885d1269697643795787fb99f7fa80c6b9420b1cc8f0eef4fdba7238fc56acb"
+      }
+    },
+    {
+      "id": "lib.v0.same-organization",
+      "origin": {
+        "kind": "library",
+        "name": "std",
+        "version": "v0"
+      },
+      "kind": "dsl_experiment",
+      "limitation": "same_organization",
+      "status": {
+        "state": "executed",
+        "result": "ruled_out",
+        "ledger_ref": "639235f7ca87846a7c79e9299a4a4573b95c3404c07a11842be0bd9203720849"
+      }
+    },
+    {
+      "id": "model.public-share-guess",
+      "origin": {
+        "kind": "model",
+        "name": "example-model",
+        "version": "2026-10"
+      },
+      "kind": "dsl_experiment",
+      "limitation": "public_by_design",
+      "status": {
+        "state": "rejected",
+        "reason": "references door 'share-links' that is not in scope"
+      }
+    }
+  ],
+  "open_questions": [],
+  "cleanup": {
+    "verified": true,
+    "credentials_obtained": false,
+    "credentials_rotated": false
+  },
+  "ledger_refs": [
+    "96044d9734b6044127dea24e9447d6230ed522668773f12934b5e8b66b9d707a",
+    "8ba8496a2525ae171ffd104d632dede6ef418d9b95962a9d88e2fcdbc8d48d24",
+    "b3986952b145da5f0e4bd416f3b948e9864b57895675886c1deb83c16a9beadc",
+    "5430eeed859cad61d925097ec4f532461ccf1ab6b9802b09a313be1478a4d614",
+    "fb04dcb6970e4c3d1873de51fd5a50d7bb46b3383113602665c350ec40b5f990",
+    "d885d1269697643795787fb99f7fa80c6b9420b1cc8f0eef4fdba7238fc56acb",
+    "639235f7ca87846a7c79e9299a4a4573b95c3404c07a11842be0bd9203720849",
+    "7e5608ab610017afe6c1894fdd4f56848823dcb1d12302bd49751d16a290f774"
+  ]
+}
