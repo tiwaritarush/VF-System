@@ -1817,11 +1817,16 @@ version = "0.1.0"
 name = "vf-cli"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "clap",
+ "getrandom 0.4.3",
  "hex",
  "serde_json",
  "sha2",
+ "tokio",
  "vf-core",
+ "vf-exec",
+ "vf-http",
  "vf-ledger",
  "vf-policy",
  "vf-verify",

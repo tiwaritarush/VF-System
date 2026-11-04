@@ -47,6 +47,9 @@ jobs:
             echo ":$p -> $body"
             if [ $p = 8081 ]; then grep -q vfcciSmokeCanary0001 <<<"$body"; else ! grep -q vfcciSmokeCanary0001 <<<"$body"; fi
           done
+      - uses: Swatinem/rust-cache@v2
+      - name: Phase 1 exit gate (vf suite against both running twins)
+        run: ./lab/lab.sh exit-gate
       - if: always()
         run: ./lab/lab.sh down
 

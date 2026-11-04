@@ -6,7 +6,9 @@
 #   ./lab/lab.sh up --all       twins + Juice Shop (:3000), VAmPI (:5000), crAPI (:8888, mail :8025)
 #   ./lab/lab.sh status         health of everything that should be running
 #   ./lab/lab.sh reset          reseed both twins
-#   ./lab/lab.sh test           twin checks: fix points, per-scenario behavior, differential corpus
+#   ./lab/lab.sh test           twin checks: fix points, per-scenario behavior, differential test
+#   ./lab/lab.sh prepare        lab signing key, signed scopes for both twins, lab vault (lab/.data)
+#   ./lab/lab.sh exit-gate      run the vf suite against both running twins and compare with ground truth
 #   ./lab/lab.sh down           stop everything this script started
 set -euo pipefail
 
@@ -110,11 +112,61 @@ cmd_test() {
   (cd "$ROOT" && cargo test -p twinlab)
 }
 
+VF="$ROOT/target/release/vf"
+SUITE="$LAB/twinlab/vf-tests"
+
+cmd_prepare() {
+  need cargo
+  say "building vf"
+  (cd "$ROOT" && cargo build --release -q -p vf-cli)
+  if [[ ! -f "$DATA/signing.key" ]]; then
+    "$VF" scope keygen --out "$DATA/signing.key" | tail -1 | awk '{print $NF}' >"$DATA/trusted"
+  fi
+  # Scopes for both twins, from the suite scope (written for the vulnerable twin on :8081).
+  cp "$SUITE/scope.toml" "$DATA/scope.vulnerable.toml"
+  sed -e 's/twinlab-vuln/twinlab-fixed/g' -e 's/:8081/:8082/g' "$SUITE/scope.toml" >"$DATA/scope.fixed.toml"
+  for t in vulnerable fixed; do
+    rm -f "$DATA/scope.$t.toml.sig"
+    "$VF" scope sign "$DATA/scope.$t.toml" --key "$DATA/signing.key" >/dev/null
+    "$VF" scope verify "$DATA/scope.$t.toml" --trusted "$DATA/trusted" | sed 's/^/  /'
+  done
+  # Lab tokens aren't secrets, but they still live outside the repo, in a vault file.
+  {
+    echo 'format = "vf.vault/1"'
+    for id in twinlab-vuln twinlab-fixed; do
+      for p in A_owner A_admin A_member A_member2 B_owner B_member C_owner; do
+        printf '[credential."vf://%s/%s"]\nbearer = "lab-%s"\n' "$id" "$p" "$p"
+      done
+      printf '[credential."vf://%s/A_key_by_owner"]\nbearer = "vfk_seed_a_owner_minted_member"\n' "$id"
+    done
+  } >"$DATA/lab.vault.toml"
+  chmod 600 "$DATA/lab.vault.toml" "$DATA/signing.key"
+  echo "  vault: $DATA/lab.vault.toml"
+}
+
+cmd_exit_gate() {
+  [[ -f "$DATA/scope.vulnerable.toml.sig" ]] || cmd_prepare
+  cmd_status >/dev/null || { echo "start the lab first: ./lab/lab.sh up" >&2; exit 2; }
+  cmd_reset >/dev/null
+  mkdir -p "$DATA/ledgers"
+  local ts rc=0; ts="$(date -u +%Y%m%dT%H%M%SZ)"
+  for t in vulnerable fixed; do
+    say "exit gate: $t twin"
+    "$VF" suite "$SUITE" --scope "$DATA/scope.$t.toml" --trusted "$DATA/trusted" --vault "$DATA/lab.vault.toml" \
+      --approve lab --ground-truth "$LAB/twinlab/ground_truth.toml" --twin "$t" \
+      --ledger "$DATA/ledgers/$t-$ts.jsonl" || rc=1
+  done
+  if [[ $rc == 0 ]]; then say "exit gate: PASS"; else say "exit gate: FAIL"; fi
+  return $rc
+}
+
 case "${1:-}" in
   up) shift; cmd_up "$@" ;;
   status) cmd_status ;;
   reset) cmd_reset ;;
   down) cmd_down ;;
   test) cmd_test ;;
-  *) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  prepare) cmd_prepare ;;
+  exit-gate) cmd_exit_gate ;;
+  *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

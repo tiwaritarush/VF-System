@@ -13,6 +13,8 @@ This lab is for testing vf against apps you run yourself. Everything binds to `1
 ./lab/lab.sh status
 ./lab/lab.sh reset          # reseed both twins
 ./lab/lab.sh test           # fix-point lint, per-scenario tests, differential test
+./lab/lab.sh prepare        # lab signing key, signed scopes for both twins, lab vault (all in lab/.data)
+./lab/lab.sh exit-gate      # run the vf suite against both twins, compare with ground truth
 ./lab/lab.sh down
 ```
 
@@ -46,6 +48,12 @@ One Axum app, started as `--variant vulnerable` or `--variant fixed` ([ADR 0004]
 | T3 | trap | A public project is readable by other tenants | Public by design: design question |
 
 [`twinlab/ground_truth.toml`](twinlab/ground_truth.toml) gives the gate outcome vf must reach on each twin. It is the Phase 1 exit-gate checklist, and in `lab` scopes only it's the source of `lab_ground_truth` intent ([ADR 0001](../docs/adr/0001-phase1-intent-stand-in.md)).
+
+### The exit-gate suite (`twinlab/vf-tests`)
+
+One vf test per scenario, four ID-source sub-tests, a lab scope and `suite.toml`. `./lab/lab.sh exit-gate` signs scopes for both twins, writes a lab vault, resets the twins and runs `vf suite` against each, comparing outcome, claim type, caveats and named CVSS metrics with `ground_truth.toml`. The same suite runs in-process in `cargo test` (`crates/vf-exec/tests/lab_suite.rs`).
+
+Every write in the suite is auto-approved with `--approve lab`, which `vf` refuses for any non-lab scope. Without it, `vf run` asks on the terminal for each write.
 
 ### How "differ only by the fix" is checked
 

@@ -29,6 +29,8 @@ use vf_oracle::{Bindings, Response, canary, evaluate};
 use vf_policy::{Approval, ArmedRequest, Denied, Kernel, RequestIntent};
 use vf_verify::{GateContext, Outcome};
 
+pub mod suite;
+
 /// Decides whether a write may go ahead. The kernel asks for every state-changing request.
 pub trait Approver {
     /// Return who approved, or `None` to refuse.

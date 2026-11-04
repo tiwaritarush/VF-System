@@ -36,6 +36,52 @@ enum Cmd {
     /// Ledger tools.
     #[command(subcommand)]
     Ledger(LedgerCmd),
+    /// Run one vf test against a live target under a signed scope, and print what the gates decided.
+    Run {
+        test: PathBuf,
+        #[command(flatten)]
+        target: Target,
+        /// A library sub-test to run with it (repeatable).
+        #[arg(long = "subtest")]
+        subtests: Vec<PathBuf>,
+        /// Lab ground truth, for the lab_ground_truth intent signal (lab scopes only).
+        #[arg(long, requires = "scenario")]
+        ground_truth: Option<PathBuf>,
+        #[arg(long)]
+        scenario: Option<String>,
+    },
+    /// Run a lab suite (vf.lab-suite/1) and compare every case with lab ground truth.
+    Suite {
+        /// Directory holding suite.toml and the tests.
+        dir: PathBuf,
+        #[command(flatten)]
+        target: Target,
+        #[arg(long)]
+        ground_truth: PathBuf,
+        /// Which twin the scope points at: compares with that twin's expectations.
+        #[arg(long, value_parser = ["vulnerable", "fixed"])]
+        twin: String,
+    },
+}
+
+/// What every live run needs: a signed scope, its trust file, a vault, and where to write the ledger.
+#[derive(clap::Args)]
+struct Target {
+    #[arg(long)]
+    scope: PathBuf,
+    /// Trust file with the public keys allowed to sign scopes.
+    #[arg(long)]
+    trusted: PathBuf,
+    #[arg(long)]
+    vault: PathBuf,
+    /// Ledger file to create (default: .vf/ledgers/<scope>-<time>.jsonl).
+    #[arg(long)]
+    ledger: Option<PathBuf>,
+    #[arg(long, default_value_t = 1)]
+    arm_hours: u32,
+    /// How writes are approved: ask for each one, auto-approve (lab scopes only), or refuse all.
+    #[arg(long, value_parser = ["prompt", "lab", "deny"], default_value = "prompt")]
+    approve: String,
 }
 
 #[derive(Subcommand)]
@@ -111,8 +157,146 @@ fn sig_path(file: &Path) -> PathBuf {
     PathBuf::from(p)
 }
 
+/// Asks the operator on the terminal for each write.
+struct PromptApprove;
+
+impl vf_exec::Approver for PromptApprove {
+    fn approve(&mut self, intent: &vf_policy::RequestIntent, digest: &str) -> Option<String> {
+        use std::io::{BufRead, Write};
+        let body = intent.body.as_deref().unwrap_or_default();
+        eprint!(
+            "\nvf wants to send a write:\n  {:?} {}\n  as {}\n  body: {} bytes, sha256 {}\n  approval digest {digest}\nApprove? [y/N] ",
+            intent.method,
+            intent.url,
+            intent.principal,
+            body.len(),
+            hex::encode(Sha256::digest(body)),
+        );
+        let _ = std::io::stderr().flush();
+        let mut line = String::new();
+        std::io::stdin().lock().read_line(&mut line).ok()?;
+        matches!(line.trim(), "y" | "Y" | "yes").then(|| "operator (terminal)".to_string())
+    }
+}
+
+struct Live {
+    kernel: vf_policy::Kernel,
+    client: vf_http::Client,
+    ledger: vf_ledger::Ledger,
+    ledger_path: PathBuf,
+    approver: Box<dyn vf_exec::Approver>,
+    key: [u8; 32],
+    nonce: String,
+}
+
+fn live(t: &Target) -> Result<Live, Fail> {
+    let bytes = io(std::fs::read(&t.scope), &t.scope)?;
+    let sig = read(&sig_path(&t.scope))?;
+    let keys = signing::parse_trusted(&read(&t.trusted)?);
+    signing::verify(&bytes, &sig, &keys).map_err(|e| Fail(format!("{}: {e}", t.scope.display()), 1))?;
+    let scope = load_scope(&t.scope)?;
+    let env = scope.scope.environment;
+    let vault = vf_http::FileVault::load(&t.vault, env).map_err(|e| Fail(e.to_string(), 1))?;
+    let mut kernel = vf_policy::Kernel::new(scope.clone());
+    kernel.arm(chrono::Utc::now(), t.arm_hours).map_err(|e| Fail(format!("arming: {e}"), 1))?;
+    let client = vf_http::Client::new(scope.clone(), std::sync::Arc::new(vault)).map_err(|e| Fail(e.to_string(), 2))?;
+    let now = chrono::Utc::now().format("%Y%m%dT%H%M%SZ").to_string();
+    let ledger_path =
+        t.ledger.clone().unwrap_or_else(|| PathBuf::from(format!(".vf/ledgers/{}-{now}.jsonl", scope.scope.id)));
+    if let Some(dir) = ledger_path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        io(std::fs::create_dir_all(dir), dir)?;
+    }
+    let ledger =
+        vf_ledger::Ledger::create(&ledger_path).map_err(|e| Fail(format!("{}: {e}", ledger_path.display()), 2))?;
+    let approver: Box<dyn vf_exec::Approver> = match t.approve.as_str() {
+        "lab" if env != vf_core::scope::Environment::Lab => {
+            return Err(Fail("--approve lab is only allowed with a lab scope".into(), 1));
+        }
+        "lab" => Box::new(vf_exec::LabAutoApprove),
+        "deny" => Box::new(vf_exec::DenyWrites),
+        _ => Box::new(PromptApprove),
+    };
+    let mut key = [0u8; 32];
+    let mut nonce = [0u8; 6];
+    getrandom::fill(&mut key).and_then(|_| getrandom::fill(&mut nonce)).map_err(|e| Fail(e.to_string(), 2))?;
+    Ok(Live { kernel, client, ledger, ledger_path, approver, key, nonce: hex::encode(nonce) })
+}
+
+fn runtime() -> Result<tokio::runtime::Runtime, Fail> {
+    tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(|e| Fail(e.to_string(), 2))
+}
+
+fn load_test(path: &Path) -> Result<TestFile, Fail> {
+    let text = read(path)?;
+    let is_json = path.extension().is_some_and(|e| e == "json");
+    if is_json { TestFile::load_json(&text) } else { TestFile::load_toml(&text) }.map_err(|e| invalid(path, e))
+}
+
+fn ground_truth(path: &Path) -> Result<vf_exec::suite::GroundTruth, Fail> {
+    vf_exec::suite::GroundTruth::parse(&read(path)?).map_err(|e| Fail(format!("{}: {e}", path.display()), 1))
+}
+
 fn run(cli: Cli) -> Result<String, Fail> {
     match cli.cmd {
+        Cmd::Run { test, target, subtests, ground_truth: gt, scenario } => {
+            let test = load_test(&test)?;
+            let subs = subtests.iter().map(|p| load_test(p)).collect::<Result<Vec<_>, _>>()?;
+            let lab_intent = match (&gt, &scenario) {
+                (Some(p), Some(s)) => Some(
+                    ground_truth(p)?
+                        .intended(s)
+                        .ok_or_else(|| Fail(format!("scenario {s} isn't in {}", p.display()), 1))?,
+                ),
+                _ => None,
+            };
+            let mut l = live(&target)?;
+            let report = runtime()?
+                .block_on(async {
+                    let mut cfg = vf_exec::RunConfig {
+                        campaign_key: l.key,
+                        run_nonce: l.nonce.clone(),
+                        approver: l.approver.as_mut(),
+                        lab_intent,
+                    };
+                    vf_exec::Executor::new(&mut l.kernel, &mut l.client, &mut l.ledger)
+                        .run(&test, &subs, &mut cfg)
+                        .await
+                })
+                .map_err(|e| Fail(e.to_string(), 1))?;
+            let s = vf_exec::suite::summarize(&report);
+            let mut out = format!("{}: {}", test.test.id, s.outcome);
+            if let Some(ct) = &s.claim_type {
+                out.push_str(&format!(" ({ct})"));
+            }
+            out.push_str(&format!("\n  {}", s.detail));
+            if let vf_exec::RunReport::Gated { outcome: vf_verify::Outcome::Finding(f), .. } = &report {
+                for c in &f.rating().caveats {
+                    out.push_str(&format!("\n  caveat: {c}"));
+                }
+            }
+            out.push_str(&format!("\n  ledger: {} (root {})", l.ledger_path.display(), l.ledger.root()));
+            Ok(out)
+        }
+        Cmd::Suite { dir, target, ground_truth: gt, twin } => {
+            let gt = ground_truth(&gt)?;
+            let mut l = live(&target)?;
+            let results = runtime()?
+                .block_on(async {
+                    let mut exec = vf_exec::Executor::new(&mut l.kernel, &mut l.client, &mut l.ledger);
+                    vf_exec::suite::run_suite(&mut exec, &dir, &gt, &twin, l.approver.as_mut(), l.key, &l.nonce).await
+                })
+                .map_err(|e| Fail(e.to_string(), 1))?;
+            let table = vf_exec::suite::render(&results);
+            let findings = results.iter().filter(|r| r.summary.outcome == "finding").count();
+            let bad = results.iter().filter(|r| !r.mismatches.is_empty()).count();
+            let verdict = if bad == 0 { "PASS" } else { "FAIL" };
+            let msg = format!(
+                "{twin} twin: {findings} findings, {bad} mismatches with ground truth: {verdict}\n{table}ledger: {} (root {})",
+                l.ledger_path.display(),
+                l.ledger.root()
+            );
+            if bad == 0 { Ok(msg) } else { Err(Fail(msg, 1)) }
+        }
         Cmd::Validate(v) => match v {
             Validate::Scope { file } => {
                 let s = load_scope(&file)?;

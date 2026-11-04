@@ -14,7 +14,17 @@ A model-building verifier for **authorized** security testing. vf learns what an
 | One-command lab with twins that differ only by the fix | `./lab/lab.sh up`; 12 scenarios (3 hand-built twins, 6 field-pattern twins, 3 traps) |
 | Review `ldbb` and reuse what fits | **Open**: `ldbb` isn't in this repository |
 
-Already built toward Phase 1: the gate pipeline and pure severity function (`vf-verify`), the policy kernel and scope signing (`vf-policy`), canaries and HTTP oracles (`vf-oracle`), the hash-chained ledger (`vf-ledger`) and the `vf` CLI. Not built yet: the HTTP client (`vf-http`), the Traffic Bus (`vf-bus`) and the DSL executor that connects them.
+## Status: Phase 1 (in progress)
+
+The verifier runs end to end: a DSL test goes through the kernel and the HTTP client, the oracles judge the responses, everything lands in the ledger, and the gates decide. **The twin-lab part of the Phase 1 exit check passes** (`./lab/lab.sh exit-gate`; CI runs it too):
+
+| Twin | Result |
+|---|---|
+| Vulnerable | 9 findings, each with the expected claim type, caveats and metrics: AC:H for the unlisted event ID, delegated authority with PR:H, inferred impact for the readable secret, control bypass for ignored scopes |
+| Fixed | **0 findings**, including H1, which answers 200 with an error body |
+| Traps | Account transparency and public-by-design are design questions; the magic-link race is void by preflight, with zero requests sent |
+
+Still to build for Phase 1: the Traffic Bus (`vf-bus`: proxy, HAR import), the durable job queue, the episode log, and the OS keychain vault. The rest of the exit check, "known lab BOLAs verified" on crAPI, VAmPI and Juice Shop, needs DSL tests for those apps.
 
 ## Layout
 
@@ -25,12 +35,13 @@ crates/
   vf-policy   kernel: arming, scope, classes, budgets, approvals, ArmedRequest; Ed25519 scope signing
   vf-oracle   canaries, canary/value/exact-value oracles (no status-code oracle)
   vf-ledger   append-only hash-chained JSONL ledger
-  vf-cli      the `vf` binary
-  vf-http     Phase 1 (placeholder)
+  vf-http     the only HTTP client: ArmedRequest only, vault credentials, checked DNS, no redirects
+  vf-exec     runs a DSL test: sessions, canaries, oracles, sub-tests, EvidenceSet, gates, ledger
+  vf-cli      the `vf` binary: validate, gates, run, suite, scope, ledger
   vf-bus      Phase 1 (placeholder)
 lab/
-  twinlab     twin app: --variant vulnerable | fixed
-  lab.sh      one-command lab
+  twinlab     twin app: --variant vulnerable | fixed; vf-tests/ is the exit-gate suite
+  lab.sh      one-command lab, prepare (signed scopes + vault), exit-gate
 docs/         plan, flowcharts, specs, ADRs
 ```
 
@@ -42,6 +53,10 @@ cargo test --workspace
 
 ```bash
 ./lab/lab.sh up --native
+```
+
+```bash
+./lab/lab.sh exit-gate
 ```
 
 ```bash

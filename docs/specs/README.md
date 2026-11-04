@@ -20,8 +20,8 @@ Every file format carries `format = "vf.<name>/<major>"`. A reader rejects a maj
 | Spec | Status |
 |---|---|
 | Scope file | v1 draft, implemented and tested |
-| EvidenceSet + gates | v1 draft, implemented and tested (pure logic; no HTTP yet) |
-| Test DSL | v1 draft, parser and static checks implemented; executor is Phase 1 work |
+| EvidenceSet + gates | v1 draft, implemented and tested; `vf-exec` assembles EvidenceSets from live runs |
+| Test DSL | v1 draft, parser, static checks and executor (`vf-exec`) implemented; the twin-lab suite runs through it |
 | PCF | v1 draft, manifest and ledger implemented; bundle writer, signing of bundles and `vf replay` are Phase 2 |
 
 Still open: reconciling the ledger format with `ldbb` (Phase 0 roadmap item). `ldbb` isn't in this repository, so the ledger here is a clean design that should be compared with it before Phase 1 freezes the format.
