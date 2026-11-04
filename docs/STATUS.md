@@ -1,0 +1,33 @@
+# Build status
+
+The working checklist against [PLAN.md §8](PLAN.md). Every item is either **done** (with how it's verified), **next**, or **open** (with what blocks it). Updated with every commit that changes it.
+
+## Phase 0: specs and lab
+
+| Item | State | Verified by |
+|---|---|---|
+| Four specs + examples (scope, EvidenceSet + gates, DSL, PCF + ledger) | done | `cargo test -p vf-core` parses every example |
+| One-command twin lab, 12 scenarios, twins differ only by the fix | done | `cargo test -p twinlab` (fix-point lint, scenarios, differential corpus) |
+| Third-party lab apps (crAPI, VAmPI, Juice Shop) pinned | done | `lab/compose.yaml`; not run in this sandbox (Docker Hub rate limit) |
+| Review `ldbb` | open | `ldbb` isn't in the repository |
+
+## Phase 1: kernel, gates, executor, Traffic Bus
+
+| Item | State | Verified by |
+|---|---|---|
+| Kernel: signed scope, arming, scope/class/budget checks, approvals bound to the whole request | done | `cargo test -p vf-policy` |
+| Gates G1–G11, Finding typestate, pure severity, preflight | done | `cargo test -p vf-verify` |
+| HTTP client (vault credentials only, checked DNS, no redirects, rate limit, halt) | done | `cargo test -p vf-http` |
+| DSL executor → EvidenceSet → gates, ledger | done | `crates/vf-exec/tests/*` |
+| Exit gate on the twin lab (vulnerable: 10 findings as expected; fixed: 0) | done | `lab_suite.rs`; `./lab/lab.sh exit-gate`; CI `lab` job |
+| Episode log | done | `cargo test -p vf-brain`; suite asserts one episode per case |
+| Traffic Bus: history, HAR import with attribution, replay/strip_auth/mutate | done | `crates/vf-bus/tests/bus_end_to_end.rs` |
+| Recording proxy (HTTP) | done | `crates/vf-bus/tests/proxy_end_to_end.rs` |
+| Recording proxy (HTTPS interception) | next | |
+| Durable job queue with checkpoints | next | |
+| OS keychain vault | next | |
+| Known BOLAs on crAPI / VAmPI / Juice Shop | open | needs those apps running |
+
+## Phase 2 onward
+
+Tracked here as each phase starts. Order: Phase 2 (PCF bundles + `vf replay`, Severity Court with numeric CVSS 4.0, Program Policy + VRT, caveat-first report, Infrastructure Kit, Session Keeper), 2b (knowledge base), 3 (Access Lattice + Flow Graph: find the lab bugs with no hand-written tests), 3b (tool fabric), 3c (recon, ranking, coverage, supervisor, readiness), 4 (intent mining), 4b (Brain v1), 4c (Method Engine), 5 (policy learning), 6 (workflow learning).
