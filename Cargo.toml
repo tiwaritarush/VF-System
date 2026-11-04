@@ -1,0 +1,40 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+vf-core = { path = "crates/vf-core" }
+vf-policy = { path = "crates/vf-policy" }
+vf-oracle = { path = "crates/vf-oracle" }
+vf-verify = { path = "crates/vf-verify" }
+vf-ledger = { path = "crates/vf-ledger" }
+
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0.140"
+toml = "1.2"
+thiserror = "2.0"
+sha2 = "0.11"
+hmac = "0.13"
+hex = "0.4"
+ed25519-dalek = "3.0"
+getrandom = "0.4"
+url = "2.5"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock", "serde"] }
+clap = { version = "4.5", features = ["derive"] }
+axum = "0.8"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal"] }
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }

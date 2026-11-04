@@ -1,0 +1,633 @@
+//! The scope file (`vf.scope/1`). Spec: `docs/specs/scope-file.md`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::IpAddr;
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use url::Url;
+
+use crate::validate::{Issues, LoadError, is_hex64, is_ident};
+
+pub const FORMAT: &str = "vf.scope/1";
+
+/// Vulnerability types excluded by default, merged with `policy.excluded_types`.
+pub const BUILTIN_EXCLUSIONS: &[&str] = &[
+    "self_xss",
+    "logout_csrf",
+    "missing_headers_without_impact",
+    "rate_limiting_without_impact",
+    "clickjacking_non_sensitive",
+    "version_disclosure",
+];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScopeFile {
+    pub format: String,
+    pub scope: ScopeSection,
+    #[serde(default)]
+    pub policy: Policy,
+    #[serde(default)]
+    pub limits: Limits,
+    pub roles: Roles,
+    pub principal: Vec<Principal>,
+    pub account: Vec<Account>,
+    #[serde(default)]
+    pub door: Vec<Door>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScopeSection {
+    pub id: String,
+    pub environment: Environment,
+    pub program: String,
+    pub authorization: Authorization,
+    pub valid_from: DateTime<Utc>,
+    pub valid_until: DateTime<Utc>,
+    #[serde(rename = "in")]
+    pub in_rules: Vec<Rule>,
+    #[serde(default)]
+    pub out: Vec<Rule>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Environment {
+    Lab,
+    Authorized,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Authorization {
+    pub document: String,
+    pub sha256: String,
+    pub granted_by: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rule {
+    pub host: Option<String>,
+    pub url: Option<String>,
+    pub ports: Option<Vec<u16>>,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum CapabilityClass {
+    C0,
+    C1,
+    C2,
+    C3,
+    C4,
+    C5,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WritePolicy {
+    #[default]
+    PerActionApproval,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RatingScale {
+    Cvss4,
+    Vrt,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Policy {
+    pub allow_classes: Vec<CapabilityClass>,
+    pub allow_high_risk: bool,
+    pub writes: WritePolicy,
+    pub excluded_types: Vec<String>,
+    pub rating_scale: Vec<RatingScale>,
+}
+
+impl Default for Policy {
+    fn default() -> Self {
+        Self {
+            allow_classes: vec![CapabilityClass::C0, CapabilityClass::C1],
+            allow_high_risk: false,
+            writes: WritePolicy::PerActionApproval,
+            excluded_types: Vec::new(),
+            rating_scale: vec![RatingScale::Cvss4],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Limits {
+    pub requests_per_second: f64,
+    pub max_requests: u64,
+    pub halt_on_error_rate: f64,
+    pub max_arming_hours: u32,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self { requests_per_second: 2.0, max_requests: 5000, halt_on_error_rate: 0.2, max_arming_hours: 8 }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Roles {
+    /// Highest first. `anonymous` is implicitly the lowest.
+    pub order: Vec<String>,
+}
+
+impl Roles {
+    /// Rank of a role: 0 is the highest. `anonymous` and unknown roles rank lowest.
+    pub fn rank(&self, role: &str) -> usize {
+        self.order.iter().position(|r| r == role).unwrap_or(self.order.len())
+    }
+
+    /// True if `a` ranks strictly higher than `b`.
+    pub fn outranks(&self, a: &str, b: &str) -> bool {
+        self.rank(a) < self.rank(b)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttackerRole {
+    Anonymous,
+    OtherTenant,
+    LowPrivilegeMember,
+    Victim,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Principal {
+    pub name: String,
+    pub tenant: String,
+    pub role: String,
+    pub attacker_roles: Vec<AttackerRole>,
+    pub auth: Auth,
+    pub lineage: Lineage,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthKind {
+    None,
+    Bearer,
+    Cookie,
+    Basic,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Auth {
+    pub kind: AuthKind,
+    pub vault_ref: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Lineage {
+    /// `self_signup`, `operator`, or `principal:<name>`.
+    pub created_by: String,
+    pub authority: String,
+}
+
+impl Lineage {
+    /// The creating principal's name, if this credential was created by another principal.
+    pub fn creator(&self) -> Option<&str> {
+        self.created_by.strip_prefix("principal:")
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FeatureState {
+    Enabled,
+    Disabled,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FeaturesSource {
+    #[default]
+    Operator,
+    Observed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Account {
+    pub tenant: String,
+    pub plan: String,
+    #[serde(default)]
+    pub features: BTreeMap<String, FeatureState>,
+    #[serde(default)]
+    pub features_source: FeaturesSource,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DoorKind {
+    Rest,
+    Graphql,
+    Export,
+    Search,
+    Other,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Door {
+    pub id: String,
+    pub resource: String,
+    pub kind: DoorKind,
+    pub base: String,
+}
+
+impl ScopeFile {
+    /// Parse TOML and validate. Returns every validation problem at once.
+    pub fn load(text: &str) -> Result<Self, LoadError> {
+        let scope: ScopeFile = toml::from_str(text).map_err(|e| LoadError::Parse(e.to_string()))?;
+        scope.validate().map_err(LoadError::Invalid)?;
+        Ok(scope)
+    }
+
+    pub fn principal(&self, name: &str) -> Option<&Principal> {
+        self.principal.iter().find(|p| p.name == name)
+    }
+
+    pub fn door(&self, id: &str) -> Option<&Door> {
+        self.door.iter().find(|d| d.id == id)
+    }
+
+    pub fn account(&self, tenant: &str) -> Option<&Account> {
+        self.account.iter().find(|a| a.tenant == tenant)
+    }
+
+    /// Built-in exclusions merged with the program's own.
+    pub fn excluded_types(&self) -> BTreeSet<String> {
+        BUILTIN_EXCLUSIONS.iter().map(|s| s.to_string()).chain(self.policy.excluded_types.iter().cloned()).collect()
+    }
+
+    /// In scope = at least one `in` rule matches and no `out` rule matches.
+    pub fn is_in_scope(&self, url: &Url) -> bool {
+        self.scope.in_rules.iter().any(|r| r.matches(url)) && !self.scope.out.iter().any(|r| r.matches(url))
+    }
+
+    pub fn validate(&self) -> Result<(), Issues> {
+        let mut is = Issues::default();
+        if self.format != FORMAT {
+            is.push("format", format!("expected \"{FORMAT}\", got \"{}\"", self.format));
+        }
+        self.validate_scope_section(&mut is);
+        self.validate_policy(&mut is);
+        self.validate_limits(&mut is);
+        self.validate_roles(&mut is);
+        self.validate_accounts(&mut is);
+        self.validate_principals(&mut is);
+        self.validate_doors(&mut is);
+        is.into_result()
+    }
+
+    fn validate_scope_section(&self, is: &mut Issues) {
+        let s = &self.scope;
+        if !is_ident(&s.id, 3, 64, b"-", false) {
+            is.push("scope.id", "must match [a-z0-9-]{3,64}");
+        }
+        if s.valid_from >= s.valid_until {
+            is.push("scope.valid_until", "must be after valid_from");
+        }
+        if !is_hex64(&s.authorization.sha256) {
+            is.push("scope.authorization.sha256", "must be 64 lowercase hex characters");
+        }
+        if s.in_rules.is_empty() {
+            is.push("scope.in", "at least one in-scope rule is required");
+        }
+        for (kind, rules) in [("in", &s.in_rules), ("out", &s.out)] {
+            for (n, r) in rules.iter().enumerate() {
+                let path = format!("scope.{kind}[{n}]");
+                if let Err(msg) = r.check() {
+                    is.push(&path, msg);
+                    continue;
+                }
+                if kind == "in" && s.environment == Environment::Lab && !r.is_lab_host() {
+                    is.push(&path, "a lab scope may only name lab hosts (localhost, loopback, RFC 1918, .localhost, .test, .lab.internal)");
+                }
+            }
+        }
+    }
+
+    fn validate_policy(&self, is: &mut Issues) {
+        let p = &self.policy;
+        if p.allow_classes.contains(&CapabilityClass::C5) {
+            is.push("policy.allow_classes", "C5 (destructive / DoS) can never be allowed");
+        }
+        if p.allow_classes.contains(&CapabilityClass::C4) && !p.allow_high_risk {
+            is.push("policy.allow_classes", "C4 requires allow_high_risk = true");
+        }
+        if p.rating_scale.is_empty() {
+            is.push("policy.rating_scale", "at least one rating scale is required");
+        }
+    }
+
+    fn validate_limits(&self, is: &mut Issues) {
+        let l = &self.limits;
+        if !(l.requests_per_second > 0.0 && l.requests_per_second.is_finite()) {
+            is.push("limits.requests_per_second", "must be > 0");
+        }
+        if l.max_requests == 0 {
+            is.push("limits.max_requests", "must be > 0");
+        }
+        if !(0.0..=1.0).contains(&l.halt_on_error_rate) {
+            is.push("limits.halt_on_error_rate", "must be between 0 and 1");
+        }
+        if !(1..=24).contains(&l.max_arming_hours) {
+            is.push("limits.max_arming_hours", "must be between 1 and 24");
+        }
+    }
+
+    fn validate_roles(&self, is: &mut Issues) {
+        let order = &self.roles.order;
+        if order.is_empty() {
+            is.push("roles.order", "at least one role is required");
+        }
+        let mut seen = BTreeSet::new();
+        for r in order {
+            if r == "anonymous" {
+                is.push("roles.order", "\"anonymous\" is implicit and must not be listed");
+            }
+            if !seen.insert(r) {
+                is.push("roles.order", format!("duplicate role \"{r}\""));
+            }
+        }
+    }
+
+    fn known_role(&self, r: &str) -> bool {
+        r == "anonymous" || self.roles.order.iter().any(|o| o == r)
+    }
+
+    fn validate_accounts(&self, is: &mut Issues) {
+        let mut seen = BTreeSet::new();
+        for (n, a) in self.account.iter().enumerate() {
+            if !seen.insert(&a.tenant) {
+                is.push(format!("account[{n}].tenant"), format!("duplicate tenant \"{}\"", a.tenant));
+            }
+        }
+    }
+
+    fn validate_principals(&self, is: &mut Issues) {
+        if self.principal.is_empty() {
+            is.push("principal", "at least one principal is required");
+        }
+        let names: BTreeSet<&str> = self.principal.iter().map(|p| p.name.as_str()).collect();
+        let mut seen = BTreeSet::new();
+        for (n, p) in self.principal.iter().enumerate() {
+            let at = |f: &str| format!("principal[{n}].{f}");
+            if !is_ident(&p.name, 1, 32, b"_", true) {
+                is.push(at("name"), "must match [A-Za-z0-9_]{1,32}");
+            }
+            if !seen.insert(&p.name) {
+                is.push(at("name"), format!("duplicate principal \"{}\"", p.name));
+            }
+            if p.tenant != "none" && self.account(&p.tenant).is_none() {
+                is.push(at("tenant"), format!("no [[account]] for tenant \"{}\"", p.tenant));
+            }
+            if !self.known_role(&p.role) {
+                is.push(at("role"), format!("role \"{}\" is not in roles.order", p.role));
+            }
+            if p.attacker_roles.is_empty() {
+                is.push(at("attacker_roles"), "at least one attacker role is required");
+            }
+            match (p.auth.kind, &p.auth.vault_ref) {
+                (AuthKind::None, Some(_)) => is.push(at("auth.vault_ref"), "must be absent when kind = \"none\""),
+                (AuthKind::None, None) => {}
+                (_, None) => is.push(at("auth.vault_ref"), "required unless kind = \"none\""),
+                (_, Some(r)) => {
+                    let want = format!("vf://{}/{}", self.scope.id, p.name);
+                    if *r != want {
+                        is.push(at("auth.vault_ref"), format!("must be \"{want}\""));
+                    }
+                }
+            }
+            let cb = &p.lineage.created_by;
+            match p.lineage.creator() {
+                Some(c) if !names.contains(c) => {
+                    is.push(at("lineage.created_by"), format!("unknown principal \"{c}\""));
+                }
+                Some(c) if c == p.name => is.push(at("lineage.created_by"), "a principal can't create itself"),
+                Some(_) => {}
+                None if cb == "self_signup" || cb == "operator" => {}
+                None => {
+                    is.push(at("lineage.created_by"), "expected \"self_signup\", \"operator\" or \"principal:<name>\"")
+                }
+            }
+            if !self.known_role(&p.lineage.authority) {
+                is.push(at("lineage.authority"), format!("role \"{}\" is not in roles.order", p.lineage.authority));
+            }
+        }
+    }
+
+    fn validate_doors(&self, is: &mut Issues) {
+        let mut seen = BTreeSet::new();
+        for (n, d) in self.door.iter().enumerate() {
+            if !seen.insert(&d.id) {
+                is.push(format!("door[{n}].id"), format!("duplicate door \"{}\"", d.id));
+            }
+            match Url::parse(&d.base) {
+                Ok(u) if self.is_in_scope(&u) => {}
+                Ok(_) => is.push(format!("door[{n}].base"), "not in scope"),
+                Err(e) => is.push(format!("door[{n}].base"), format!("invalid URL: {e}")),
+            }
+        }
+    }
+}
+
+impl Rule {
+    fn check(&self) -> Result<(), String> {
+        match (&self.host, &self.url) {
+            (Some(_), Some(_)) | (None, None) => Err("exactly one of host or url is required".into()),
+            (Some(h), None) => {
+                let bare = h.strip_prefix("*.").unwrap_or(h);
+                if bare.is_empty()
+                    || bare.contains('*')
+                    || !bare.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+                {
+                    return Err(format!("wildcard must be of the form \"*.domain\", got \"{h}\""));
+                }
+                Ok(())
+            }
+            (None, Some(u)) => {
+                if self.ports.is_some() {
+                    return Err("ports apply to host rules only; put the port in the url".into());
+                }
+                let parsed = Url::parse(u).map_err(|e| format!("invalid URL: {e}"))?;
+                if !matches!(parsed.scheme(), "http" | "https") {
+                    return Err("url must be http or https".into());
+                }
+                if parsed.host_str().is_none() {
+                    return Err("url must have a host".into());
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn host_name(&self) -> Option<String> {
+        match (&self.host, &self.url) {
+            (Some(h), _) => Some(h.trim_start_matches("*.").to_ascii_lowercase()),
+            (None, Some(u)) => Url::parse(u).ok().and_then(|u| u.host_str().map(str::to_ascii_lowercase)),
+            _ => None,
+        }
+    }
+
+    fn is_lab_host(&self) -> bool {
+        self.host_name().is_some_and(|h| is_lab_host(&h))
+    }
+
+    /// Does this rule match the URL? Assumes the rule passed `check()`.
+    pub fn matches(&self, url: &Url) -> bool {
+        let Some(host) = url.host_str().map(str::to_ascii_lowercase) else { return false };
+        let port = url.port_or_known_default();
+        if let Some(h) = &self.host {
+            let h = h.to_ascii_lowercase();
+            let host_ok = match h.strip_prefix("*.") {
+                Some(domain) => host.ends_with(&format!(".{domain}")),
+                None => host == h,
+            };
+            let port_ok = match &self.ports {
+                Some(ports) => port.is_some_and(|p| ports.contains(&p)),
+                None => url.port().is_none(),
+            };
+            return host_ok && port_ok;
+        }
+        let Some(rule) = self.url.as_deref().and_then(|u| Url::parse(u).ok()) else { return false };
+        if rule.scheme() != url.scheme()
+            || rule.host_str().map(str::to_ascii_lowercase).as_deref() != Some(host.as_str())
+            || rule.port_or_known_default() != port
+        {
+            return false;
+        }
+        let (rp, up) = (rule.path(), url.path());
+        if rp.ends_with('/') {
+            up.starts_with(rp) || up == rp.trim_end_matches('/')
+        } else {
+            up == rp || up.starts_with(&format!("{rp}/"))
+        }
+    }
+}
+
+/// Lab hosts: localhost, loopback, RFC 1918 / unique-local, or `.localhost` / `.test` / `.lab.internal` names.
+pub fn is_lab_host(host: &str) -> bool {
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        return match ip {
+            IpAddr::V4(v4) => v4.is_loopback() || v4.is_private(),
+            IpAddr::V6(v6) => v6.is_loopback() || (v6.segments()[0] & 0xfe00) == 0xfc00,
+        };
+    }
+    host == "localhost" || [".localhost", ".test", ".lab.internal"].iter().any(|s| host.ends_with(s))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EXAMPLE: &str = include_str!("../../../docs/specs/examples/scope.lab.toml");
+
+    fn example() -> ScopeFile {
+        ScopeFile::load(EXAMPLE).unwrap_or_else(|e| panic!("example scope must validate:\n{e}"))
+    }
+
+    fn url(s: &str) -> Url {
+        Url::parse(s).unwrap()
+    }
+
+    #[test]
+    fn spec_example_validates() {
+        let s = example();
+        assert_eq!(s.scope.environment, Environment::Lab);
+        assert!(s.roles.outranks("owner", "member"));
+        assert_eq!(s.principal("A_key_by_owner").unwrap().lineage.creator(), Some("A_owner"));
+    }
+
+    #[test]
+    fn out_rules_win() {
+        let s = example();
+        assert!(s.is_in_scope(&url("http://127.0.0.1:8081/api/v1/invoices/1")));
+        assert!(!s.is_in_scope(&url("http://127.0.0.1:8081/lab/reset")));
+        assert!(!s.is_in_scope(&url("http://127.0.0.1:8082/api/v1/invoices/1")), "other port");
+        assert!(!s.is_in_scope(&url("https://127.0.0.1:8081/api/v1/invoices/1")), "other scheme");
+    }
+
+    #[test]
+    fn wildcard_excludes_apex_and_lookalikes() {
+        let r = Rule { host: Some("*.example.com".into()), url: None, ports: None, note: None };
+        assert!(r.matches(&url("https://a.example.com/")));
+        assert!(r.matches(&url("https://a.b.example.com/x")));
+        assert!(!r.matches(&url("https://example.com/")));
+        assert!(!r.matches(&url("https://badexample.com/")));
+        assert!(!r.matches(&url("https://a.example.com:8443/")), "non-default port needs ports = [...]");
+    }
+
+    #[test]
+    fn url_prefix_matches_on_segment_boundaries() {
+        let r = Rule { host: None, url: Some("https://example.com/app".into()), ports: None, note: None };
+        assert!(r.matches(&url("https://example.com/app")));
+        assert!(r.matches(&url("https://example.com/app/x")));
+        assert!(!r.matches(&url("https://example.com/apple")));
+    }
+
+    #[test]
+    fn lab_scope_rejects_real_hosts() {
+        let bad = EXAMPLE.replacen("url = \"http://127.0.0.1:8081/\"", "host = \"api.example.com\"", 1);
+        let Err(LoadError::Invalid(is)) = ScopeFile::load(&bad) else { panic!("must fail") };
+        assert!(is.has_path("scope.in[0]"), "{is}");
+    }
+
+    #[test]
+    fn reports_all_problems_with_paths() {
+        let bad = EXAMPLE
+            .replace("created_by = \"principal:A_owner\"", "created_by = \"principal:A_ownr\"")
+            .replace("allow_classes = [\"C0\", \"C1\", \"C2\"]", "allow_classes = [\"C0\", \"C5\"]")
+            .replace("vault_ref = \"vf://twinlab-vuln/B_member\"", "vault_ref = \"vf://other/B_member\"");
+        let Err(LoadError::Invalid(is)) = ScopeFile::load(&bad) else { panic!("must fail") };
+        assert!(is.has_path("principal[4].lineage.created_by"), "{is}");
+        assert!(is.has_path("policy.allow_classes"), "{is}");
+        assert!(is.has_path("principal[3].auth.vault_ref"), "{is}");
+    }
+
+    #[test]
+    fn unknown_fields_are_rejected() {
+        let bad = EXAMPLE.replacen("[limits]", "[limits]\nunlimited = true", 1);
+        assert!(matches!(ScopeFile::load(&bad), Err(LoadError::Parse(_))));
+    }
+
+    #[test]
+    fn lab_hosts() {
+        for h in [
+            "localhost",
+            "127.0.0.1",
+            "10.1.2.3",
+            "192.168.0.9",
+            "172.20.0.2",
+            "[::1]",
+            "twin.localhost",
+            "a.test",
+            "x.lab.internal",
+        ] {
+            assert!(is_lab_host(h), "{h}");
+        }
+        for h in ["example.com", "8.8.8.8", "169.254.169.254", "localhost.example.com", "test.com"] {
+            assert!(!is_lab_host(h), "{h}");
+        }
+    }
+}

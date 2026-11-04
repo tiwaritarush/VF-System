@@ -1,0 +1,18 @@
+[package]
+name = "vf-oracle"
+description = "Canaries and the deterministic HTTP-channel oracles. There is no status-code oracle."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+vf-core.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hmac.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,304 @@
+//! The policy kernel. Nothing reaches a target without going through here.
+//!
+//! - [`signing`]: Ed25519 detached signatures over the exact scope-file bytes.
+//! - [`Kernel`]: time-boxed arming, scope checks, capability classes, budgets and per-action approval.
+//!   It is the only place an [`ArmedRequest`] can be built.
+//! - [`check_resolved_ip`]: the post-DNS check `vf-http` runs on every connection and redirect.
+//!
+//! Safety isn't learnable: nothing in this crate reads model output or Brain state.
+
+pub mod signing;
+
+use std::net::IpAddr;
+
+use chrono::{DateTime, Duration, Utc};
+use sha2::{Digest, Sha256};
+use url::Url;
+use vf_core::dsl::Method;
+use vf_core::scope::{CapabilityClass, Environment, ScopeFile};
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum Denied {
+    #[error("not armed")]
+    NotArmed,
+    #[error("arming window is {0}")]
+    ArmingWindow(&'static str),
+    #[error("arming for {asked}h exceeds the scope's max_arming_hours ({max}h)")]
+    ArmingTooLong { asked: u32, max: u32 },
+    #[error("outside the scope's validity window")]
+    ScopeExpired,
+    #[error("{0} is out of scope")]
+    OutOfScope(String),
+    #[error("capability class {0:?} is not allowed by the scope")]
+    ClassNotAllowed(CapabilityClass),
+    #[error("unknown principal \"{0}\"")]
+    UnknownPrincipal(String),
+    #[error("request budget exhausted ({0} requests)")]
+    BudgetExhausted(u64),
+    #[error("this write needs a per-action approval (digest {0})")]
+    NeedsApproval(String),
+    #[error("approval doesn't match this request")]
+    ApprovalMismatch,
+    #[error("resolved address {0} is not allowed")]
+    ResolvedAddress(IpAddr),
+}
+
+/// What an engine wants to send. Becomes an [`ArmedRequest`] only through [`Kernel::authorize`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequestIntent {
+    pub method: Method,
+    pub url: Url,
+    pub principal: String,
+    pub class: CapabilityClass,
+}
+
+impl RequestIntent {
+    /// Stable digest shown to the human who approves a write.
+    pub fn digest(&self) -> String {
+        let s = format!("{:?} {} as {} [{:?}]", self.method, self.url, self.principal, self.class);
+        hex::encode(Sha256::digest(s.as_bytes()))[..16].to_string()
+    }
+}
+
+/// A human's approval for one specific write. Built by the approval UI (CLI prompt in Phase 1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Approval {
+    digest: String,
+    pub approved_by: String,
+}
+
+impl Approval {
+    pub fn for_digest(digest: impl Into<String>, approved_by: impl Into<String>) -> Self {
+        Self { digest: digest.into(), approved_by: approved_by.into() }
+    }
+}
+
+/// A request the kernel authorized. Private fields and no public constructor: `vf-http` accepts only this.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArmedRequest {
+    intent: RequestIntent,
+    seq: u64,
+    approved_by: Option<String>,
+}
+
+impl ArmedRequest {
+    pub fn intent(&self) -> &RequestIntent {
+        &self.intent
+    }
+    /// Position in this arming window's budget.
+    pub fn seq(&self) -> u64 {
+        self.seq
+    }
+    pub fn approved_by(&self) -> Option<&str> {
+        self.approved_by.as_deref()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Arming {
+    not_before: DateTime<Utc>,
+    not_after: DateTime<Utc>,
+}
+
+/// The kernel for one signed scope.
+#[derive(Debug)]
+pub struct Kernel {
+    scope: ScopeFile,
+    arming: Option<Arming>,
+    sent: u64,
+}
+
+impl Kernel {
+    /// Takes a scope that already passed signature verification and validation.
+    pub fn new(scope: ScopeFile) -> Self {
+        Self { scope, arming: None, sent: 0 }
+    }
+
+    pub fn scope(&self) -> &ScopeFile {
+        &self.scope
+    }
+
+    /// Arm for `hours`, starting at `now`. Resets the request budget.
+    pub fn arm(&mut self, now: DateTime<Utc>, hours: u32) -> Result<(), Denied> {
+        let max = self.scope.limits.max_arming_hours;
+        if hours == 0 || hours > max {
+            return Err(Denied::ArmingTooLong { asked: hours, max });
+        }
+        let s = &self.scope.scope;
+        if now < s.valid_from || now >= s.valid_until {
+            return Err(Denied::ScopeExpired);
+        }
+        let not_after = (now + Duration::hours(i64::from(hours))).min(s.valid_until);
+        self.arming = Some(Arming { not_before: now, not_after });
+        self.sent = 0;
+        Ok(())
+    }
+
+    pub fn disarm(&mut self) {
+        self.arming = None;
+    }
+
+    /// Authorize one request. Writes need an [`Approval`] for exactly this request.
+    pub fn authorize(
+        &mut self,
+        intent: RequestIntent,
+        now: DateTime<Utc>,
+        approval: Option<&Approval>,
+    ) -> Result<ArmedRequest, Denied> {
+        let a = self.arming.ok_or(Denied::NotArmed)?;
+        if now < a.not_before {
+            return Err(Denied::ArmingWindow("not open yet"));
+        }
+        if now >= a.not_after {
+            return Err(Denied::ArmingWindow("closed"));
+        }
+        if !self.scope.is_in_scope(&intent.url) {
+            return Err(Denied::OutOfScope(intent.url.to_string()));
+        }
+        if !self.scope.policy.allow_classes.contains(&intent.class) || intent.class == CapabilityClass::C5 {
+            return Err(Denied::ClassNotAllowed(intent.class));
+        }
+        if intent.principal != "anonymous" && self.scope.principal(&intent.principal).is_none() {
+            return Err(Denied::UnknownPrincipal(intent.principal.clone()));
+        }
+        if self.sent >= self.scope.limits.max_requests {
+            return Err(Denied::BudgetExhausted(self.sent));
+        }
+        let approved_by = if intent.method.changes_state() {
+            match approval {
+                None => return Err(Denied::NeedsApproval(intent.digest())),
+                Some(ap) if ap.digest != intent.digest() => return Err(Denied::ApprovalMismatch),
+                Some(ap) => Some(ap.approved_by.clone()),
+            }
+        } else {
+            None
+        };
+        let seq = self.sent;
+        self.sent += 1;
+        Ok(ArmedRequest { intent, seq, approved_by })
+    }
+}
+
+/// Post-DNS check, run on every connection and every redirect hop.
+///
+/// Always denied: unspecified, multicast, link-local (incl. cloud metadata `169.254.169.254`) and
+/// the EC2 IPv6 metadata address. Under an `authorized` scope, loopback and private ranges are denied
+/// too; a `lab` scope needs them.
+pub fn check_resolved_ip(ip: IpAddr, env: Environment) -> Result<(), Denied> {
+    let always_bad = match ip {
+        IpAddr::V4(v4) => v4.is_unspecified() || v4.is_multicast() || v4.is_link_local() || v4.is_broadcast(),
+        IpAddr::V6(v6) => {
+            v6.is_unspecified()
+                || v6.is_multicast()
+                || (v6.segments()[0] & 0xffc0) == 0xfe80
+                || v6 == "fd00:ec2::254".parse::<std::net::Ipv6Addr>().expect("valid literal")
+        }
+    };
+    let internal = match ip {
+        IpAddr::V4(v4) => v4.is_loopback() || v4.is_private(),
+        IpAddr::V6(v6) => v6.is_loopback() || (v6.segments()[0] & 0xfe00) == 0xfc00,
+    };
+    if always_bad || (internal && env == Environment::Authorized) {
+        return Err(Denied::ResolvedAddress(ip));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SCOPE: &str = include_str!("../../../docs/specs/examples/scope.lab.toml");
+
+    fn kernel() -> (Kernel, DateTime<Utc>) {
+        let mut k = Kernel::new(ScopeFile::load(SCOPE).unwrap());
+        let now: DateTime<Utc> = "2026-11-04T12:00:00Z".parse().unwrap();
+        k.arm(now, 2).unwrap();
+        (k, now)
+    }
+
+    fn get(url: &str) -> RequestIntent {
+        RequestIntent {
+            method: Method::Get,
+            url: Url::parse(url).unwrap(),
+            principal: "B_member".into(),
+            class: CapabilityClass::C2,
+        }
+    }
+
+    #[test]
+    fn in_scope_reads_are_armed() {
+        let (mut k, now) = kernel();
+        let r = k.authorize(get("http://127.0.0.1:8081/api/v1/invoices/1"), now, None).unwrap();
+        assert_eq!(r.seq(), 0);
+        assert_eq!(r.approved_by(), None);
+    }
+
+    #[test]
+    fn nothing_is_armed_before_arming_or_after_the_window() {
+        let mut k = Kernel::new(ScopeFile::load(SCOPE).unwrap());
+        let now: DateTime<Utc> = "2026-11-04T12:00:00Z".parse().unwrap();
+        assert_eq!(k.authorize(get("http://127.0.0.1:8081/"), now, None), Err(Denied::NotArmed));
+        k.arm(now, 2).unwrap();
+        let later = now + Duration::hours(2);
+        assert_eq!(k.authorize(get("http://127.0.0.1:8081/"), later, None), Err(Denied::ArmingWindow("closed")));
+        assert!(matches!(k.arm(now, 9), Err(Denied::ArmingTooLong { .. })));
+        assert_eq!(k.arm("2030-01-01T00:00:00Z".parse().unwrap(), 1), Err(Denied::ScopeExpired));
+    }
+
+    #[test]
+    fn out_of_scope_and_excluded_paths_are_denied() {
+        let (mut k, now) = kernel();
+        for u in ["http://127.0.0.1:8082/api/v1/invoices/1", "http://127.0.0.1:8081/lab/reset", "http://example.com/"] {
+            assert!(matches!(k.authorize(get(u), now, None), Err(Denied::OutOfScope(_))), "{u}");
+        }
+    }
+
+    #[test]
+    fn disallowed_classes_and_unknown_principals_are_denied() {
+        let (mut k, now) = kernel();
+        let mut i = get("http://127.0.0.1:8081/");
+        i.class = CapabilityClass::C3;
+        assert_eq!(k.authorize(i, now, None), Err(Denied::ClassNotAllowed(CapabilityClass::C3)));
+        let mut i = get("http://127.0.0.1:8081/");
+        i.principal = "Mallory".into();
+        assert!(matches!(k.authorize(i, now, None), Err(Denied::UnknownPrincipal(_))));
+    }
+
+    #[test]
+    fn writes_need_an_approval_for_that_exact_request() {
+        let (mut k, now) = kernel();
+        let mut w = get("http://127.0.0.1:8081/api/v1/invoices");
+        w.method = Method::Post;
+        let Err(Denied::NeedsApproval(d)) = k.authorize(w.clone(), now, None) else { panic!("must need approval") };
+        let other = Approval::for_digest("0000000000000000", "you");
+        assert_eq!(k.authorize(w.clone(), now, Some(&other)), Err(Denied::ApprovalMismatch));
+        let ok = Approval::for_digest(d, "you");
+        assert_eq!(k.authorize(w, now, Some(&ok)).unwrap().approved_by(), Some("you"));
+    }
+
+    #[test]
+    fn the_budget_is_enforced() {
+        let mut scope = ScopeFile::load(SCOPE).unwrap();
+        scope.limits.max_requests = 2;
+        let mut k = Kernel::new(scope);
+        let now: DateTime<Utc> = "2026-11-04T12:00:00Z".parse().unwrap();
+        k.arm(now, 1).unwrap();
+        for _ in 0..2 {
+            k.authorize(get("http://127.0.0.1:8081/"), now, None).unwrap();
+        }
+        assert_eq!(k.authorize(get("http://127.0.0.1:8081/"), now, None), Err(Denied::BudgetExhausted(2)));
+    }
+
+    #[test]
+    fn resolved_addresses() {
+        let ok = |s: &str, env| check_resolved_ip(s.parse().unwrap(), env).is_ok();
+        assert!(ok("127.0.0.1", Environment::Lab));
+        assert!(!ok("127.0.0.1", Environment::Authorized));
+        assert!(!ok("10.0.0.5", Environment::Authorized));
+        assert!(ok("93.184.216.34", Environment::Authorized));
+        for bad in ["169.254.169.254", "0.0.0.0", "fe80::1", "fd00:ec2::254", "224.0.0.1"] {
+            assert!(!ok(bad, Environment::Lab), "{bad}");
+        }
+    }
+}
