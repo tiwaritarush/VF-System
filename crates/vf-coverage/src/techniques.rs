@@ -65,7 +65,12 @@ pub fn bind_cross_tenant_read(scope: &ScopeFile, g: &AssetGraph, app: &str) -> V
                     let numeric = ["amount", "count", "price", "qty", "quantity", "total"].contains(&p.as_str());
                     body.push(if numeric { format!("{p} = 100") } else { format!("{p} = \"vf\"") });
                 }
-                let resource = weak.resource.clone();
+                // A door that serves every resource names it from the collection (`/notes` → `note`).
+                let resource = if weak.resource == "*" {
+                    collection.trim_start_matches('/').trim_end_matches('s').to_string()
+                } else {
+                    weak.resource.clone()
+                };
                 let values: BTreeMap<String, String> = [
                     ("owner", owner.clone()),
                     ("attacker", attacker.clone()),

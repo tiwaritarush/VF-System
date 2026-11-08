@@ -406,8 +406,10 @@ pub struct Ranker {
     pub surfaces: BTreeMap<String, f64>,
 }
 
+/// What a per-surface outcome is about: this endpoint of this app (two apps' `/api/v1/notes/{}` aren't the
+/// same endpoint).
 fn surface(a: &Asset) -> String {
-    format!("{} {}", a.method, a.shape())
+    format!("{} {}{}", a.method, a.origin, a.shape())
 }
 
 /// One asset per (method, template): the same endpoint on several hosts of one app is one thing to test.

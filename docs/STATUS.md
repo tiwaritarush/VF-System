@@ -118,6 +118,17 @@ The working checklist against [PLAN.md §8](PLAN.md). Every item is either **don
 | **Exit: a deliberately bad model can't lower the promoted Brain's score** | done | its drafts are rejected or fail the gates, its share drops below 10%, and a challenger following it is rejected; the champion's score stays 2 |
 | Real model workers, Policy Learning priors, workflow alphabet choice | open | spec "Not yet" |
 
-## Phase 4c onward
+## Phase 4c: Method Engine ([spec](specs/method.md))
 
-Tracked here as each phase starts. Order: 4c (Method Engine), 5 (policy learning), 6 (workflow learning).
+| Item | State | Verified by |
+|---|---|---|
+| `vf-method`: plays from Technique Library bindings, plans by learned EV with an exploration slot, receding-horizon execution, the fixed-order baseline | done | `l3.rs` |
+| `lab/genlab`: generated lab apps (deterministic per seed, planted flaws correlated with a realistic signal, fixed twins) | done | unit test; `l3.rs` |
+| Per-endpoint ranking memory keyed by app | done | `l3.rs`, the rank tests |
+| **Exit (L2): finds an unseen app's planted flaws with no hand-written test; 0 on its fixed twin** | done | `l3.rs` |
+| **Exit (L3): plans beat a fixed-order baseline on held-out apps** | done | 10 held-out apps at half budget: 14 verified vs 5 in the same 120 requests; 8 wins, 0 losses |
+| Multi-technique plans, cost and risk simulation, plan sign-off, coverage-gap input, model methodologies | open | spec "Not yet" |
+
+## Phase 5 onward
+
+Tracked here as each phase starts. Order: 5 (policy learning), 6 (workflow learning).

@@ -52,6 +52,8 @@ Credentials can live in the **OS keychain** (`vf vault put | import | check | rm
 
 **The Brain learns only from the verifier, and works with no model.** A verified test is distilled into a Technique Library template and bound to other apps from their Asset Graph. It's promoted only after verifying on two distinct apps with zero fixed-twin fires. A deliberately bad model's drafts are rejected or fail the gates, its budget collapses, and a challenger that follows it is rejected by champion/challenger ([spec](docs/specs/brain.md)).
 
+**It plans, and the plans are measured.** The Method Engine orders one-boundary plays by what the Brain learned, re-planning after every result. On ten generated apps it never trained on, at half budget, it found 14 verified bugs against fixed order's 5 for the same requests ([spec](docs/specs/method.md)).
+
 **On a third-party app too:** [VAmPI](lab/thirdparty/vampi/README.md), a vulnerable API someone else wrote, has a `vulnerable=1/0` switch, so it's a twin pair vf didn't design. Its vulnerable instance gives exactly its three documented bugs as findings (BOLA at AC:L, admin registration at PR:N, another user's password at VC:H/VI:H); its fixed instance gives 0.
 
 **Phase 2's exit checks hold on the twin lab:** a second party reproduces every finding with their own accounts (11/11, 0/11 on the fixed twin); an excluded type is never reported (T4); severity never exceeds evidence (impact must be exercised to count, sub-tests that didn't run only ever lower it); every report opens with claim, principal, caveat and decision.
@@ -89,9 +91,11 @@ crates/
   vf-memory   verdicts across campaigns by fingerprint, negative evidence, the Target Dossier
   vf-search   local-first search; private-program details never leave the machine
   vf-intent   Intent Mining: what the app's own UI offers each principal; declared statements from docs
+  vf-method   the Method Engine: plans by learned value, receding-horizon execution, fixed-order baseline
 lab/
   twinlab     twin app: --variant vulnerable | fixed; vf-tests/ is the exit-gate suite
   noteslab    a second, distinct lab app with its fixed twin (techniques must verify on two apps)
+  genlab      generated lab apps from a seed, with planted flaws and fixed twins (training and held-out)
   fabric      vf-probe (a tool built here, to prove the sandbox) and the pinned tool catalog
   lab.sh      one-command lab, prepare (signed scopes + vault), exit-gate
 docs/         plan, flowcharts, specs, ADRs

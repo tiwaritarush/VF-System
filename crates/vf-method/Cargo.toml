@@ -1,0 +1,31 @@
+[package]
+name = "vf-method"
+description = "The Method Engine: a campaign plan of one-boundary plays ordered by learned expected value per cost, with an exploration reserve, executed with receding-horizon re-planning; and the fixed-order baseline it has to beat."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+vf-core.workspace = true
+vf-recon.workspace = true
+vf-rank.workspace = true
+vf-brain.workspace = true
+vf-coverage.workspace = true
+vf-exec.workspace = true
+vf-verify.workspace = true
+vf-http.workspace = true
+vf-ledger.workspace = true
+vf-policy.workspace = true
+serde.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+genlab.workspace = true
+axum.workspace = true
+tokio.workspace = true
+chrono.workspace = true
+
+[lints]
+workspace = true

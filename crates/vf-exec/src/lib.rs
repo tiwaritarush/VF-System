@@ -192,6 +192,11 @@ pub struct Executor<'a> {
 }
 
 impl<'a> Executor<'a> {
+    /// Requests this executor has sent so far.
+    pub fn requests(&self) -> u32 {
+        self.requests
+    }
+
     /// The kernel must already be armed for this scope.
     pub fn new(kernel: &'a mut Kernel, client: &'a mut Client, ledger: &'a mut Ledger) -> Self {
         let scope = kernel.scope().clone();

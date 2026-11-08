@@ -708,6 +708,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "genlab"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "getrandom"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2749,6 +2758,28 @@ dependencies = [
  "url",
  "vf-rank",
  "vf-recon",
+]
+
+[[package]]
+name = "vf-method"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "genlab",
+ "serde",
+ "tokio",
+ "url",
+ "vf-brain",
+ "vf-core",
+ "vf-coverage",
+ "vf-exec",
+ "vf-http",
+ "vf-ledger",
+ "vf-policy",
+ "vf-rank",
+ "vf-recon",
+ "vf-verify",
 ]
 
 [[package]]
