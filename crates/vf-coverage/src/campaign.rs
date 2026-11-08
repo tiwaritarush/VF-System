@@ -344,8 +344,68 @@ impl<'a, A: Approver + ?Sized> Campaign<'a, A> {
 }
 
 /// The campaign report: the coverage table first, then readiness requests, Tier 1 leads, hygiene.
+/// The funnel (PLAN §0d): what came in, what survived validation, at what cost. Progress is a falling
+/// rejection rate and a rising verified share, never a larger candidate count.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Funnel {
+    pub assets: usize,
+    pub plays_planned: usize,
+    pub plays_ready: usize,
+    pub plays_blocked: usize,
+    pub plays_concluded: usize,
+    pub leads: usize,
+    pub verified: usize,
+    pub refuted: usize,
+    pub requests: u64,
+    pub entries_at_minimum: usize,
+    pub entries: usize,
+}
+
+impl Funnel {
+    pub fn of(s: &State) -> Self {
+        let outcome = |o: &str| s.plays.iter().filter(|p| p.outcome.as_deref() == Some(o)).count();
+        Funnel {
+            assets: s.coverage.entries.values().map(|e| e.assets).sum(),
+            plays_planned: s.plays.len(),
+            plays_ready: s.plays.iter().filter(|p| p.state == PlayState::Ready).count(),
+            plays_blocked: s.plays.iter().filter(|p| p.state == PlayState::Blocked).count(),
+            plays_concluded: s.plays.iter().filter(|p| p.state == PlayState::Done).count(),
+            leads: s.leads.len(),
+            verified: outcome("finding"),
+            refuted: outcome("refuted"),
+            requests: s.requests,
+            entries_at_minimum: s.coverage.entries.values().filter(|e| e.satisfied()).count(),
+            entries: s.coverage.entries.len(),
+        }
+    }
+
+    pub fn markdown(&self) -> String {
+        let per = |n: usize| if n == 0 { "—".to_string() } else { format!("{}", self.requests / n as u64) };
+        let rejection = if self.verified + self.refuted == 0 {
+            "—".to_string()
+        } else {
+            format!("{:.0}%", 100.0 * self.refuted as f64 / (self.verified + self.refuted) as f64)
+        };
+        format!(
+            "\n## Funnel\n\n| Stage | Count |\n|---|---|\n| Assets mapped | {} |\n| Plays planned (one boundary each) | {} |\n| Ready (R2 passed) / blocked | {} / {} |\n| Concluded | {} |\n| Tier 1 leads (not findings) | {} |\n| Verified findings | {} |\n| Refuted at validation | {} (rejection rate {rejection}) |\n| Requests per verified finding | {} |\n| Scope entries at their minimum | {} / {} |\n",
+            self.assets,
+            self.plays_planned,
+            self.plays_ready,
+            self.plays_blocked,
+            self.plays_concluded,
+            self.leads,
+            self.verified,
+            self.refuted,
+            per(self.verified),
+            self.entries_at_minimum,
+            self.entries
+        )
+    }
+}
+
 pub fn markdown(s: &State, ranked_top: &[(String, f64)]) -> String {
     let mut out = s.coverage.markdown();
+    out.push_str(&Funnel::of(s).markdown());
     out.push_str(&format!(
         "\n{} recon passes, {} requests, {} status lines, {} re-arms{}.\n",
         s.passes,

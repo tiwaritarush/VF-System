@@ -145,6 +145,10 @@ async fn a_48_hour_campaign_runs_unattended_and_covers_every_scope_entry() {
     let top: Vec<(String, f64)> = vec![];
     let report = markdown(&s, &top);
     assert!(report.starts_with("## Coverage"), "the coverage table comes first");
+    assert!(
+        report.contains("## Funnel") && report.contains("| Verified findings | 0 |"),
+        "and the funnel: at L1 nothing is verified yet"
+    );
     vf_ledger::verify_file(&lp).unwrap();
     eprintln!("{report}");
     eprintln!("{} requests over {} passes; last status: {}", s.requests, s.passes, s.status.last().unwrap().1);
