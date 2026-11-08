@@ -129,6 +129,15 @@ The working checklist against [PLAN.md §8](PLAN.md). Every item is either **don
 | **Exit (L3): plans beat a fixed-order baseline on held-out apps** | done | 10 held-out apps at half budget: 14 verified vs 5 in the same 120 requests; 8 wins, 0 losses |
 | Multi-technique plans, cost and risk simulation, plan sign-off, coverage-gap input, model methodologies | open | spec "Not yet" |
 
-## Phase 5 onward
+## Phase 5: Policy Learning ([spec](specs/policy-learning.md))
 
-Tracked here as each phase starts. Order: 5 (policy learning), 6 (workflow learning).
+| Item | State | Verified by |
+|---|---|---|
+| `vf-learn::policy`: Datalog-style DNF hypotheses over owns / same_tenant / public / admin / signed_in, a version space, active selection of the most splitting request, the simplest consistent rule in plain words, contradictions between doors | done | unit test |
+| **Exit: fewer requests than the exhaustive matrix for the same recall** | done | `policy_twin.rs`: 7 requests vs 56 on the twin's invoices; the 17 contradictions are exactly the matrix's |
+| **Exit: a readable learned policy** | done | v2 "A principal can read an invoice when the object is in its tenant."; v1 "… when it's signed in."; on the fixed twin the doors agree |
+| Contradictions as campaign plays, Flow Graph relations as atoms, write/delete actions, Brain rule priors | open | spec "Not yet" |
+
+## Phase 6 onward
+
+Tracked here as it starts: 6 (workflow learning).

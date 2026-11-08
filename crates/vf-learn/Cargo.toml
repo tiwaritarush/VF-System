@@ -1,0 +1,25 @@
+[package]
+name = "vf-learn"
+description = "Model learning: authorization policy as Datalog-style rules learned by active experiment selection (Phase 5), and multi-step workflows as automata (Phase 6)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+vf-core.workspace = true
+vf-policy.workspace = true
+vf-http.workspace = true
+twinlab.workspace = true
+axum.workspace = true
+tokio.workspace = true
+chrono.workspace = true
+url.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

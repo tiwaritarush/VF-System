@@ -36,6 +36,7 @@ vf-memory = { path = "crates/vf-memory" }
 vf-search = { path = "crates/vf-search" }
 vf-intent = { path = "crates/vf-intent" }
 vf-method = { path = "crates/vf-method" }
+vf-learn = { path = "crates/vf-learn" }
 twinlab = { path = "lab/twinlab" }
 noteslab = { path = "lab/noteslab" }
 genlab = { path = "lab/genlab" }

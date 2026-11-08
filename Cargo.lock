@@ -2733,6 +2733,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "vf-learn"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "serde",
+ "serde_json",
+ "tokio",
+ "twinlab",
+ "url",
+ "vf-core",
+ "vf-http",
+ "vf-policy",
+]
+
+[[package]]
 name = "vf-ledger"
 version = "0.1.0"
 dependencies = [

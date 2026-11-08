@@ -54,6 +54,8 @@ Credentials can live in the **OS keychain** (`vf vault put | import | check | rm
 
 **It plans, and the plans are measured.** The Method Engine orders one-boundary plays by what the Brain learned, re-planning after every result. On ten generated apps it never trained on, at half budget, it found 14 verified bugs against fixed order's 5 for the same requests ([spec](docs/specs/method.md)).
 
+**It learns the app's rules.** Policy Learning picks the requests that best split the candidate authorization rules and prints the one that fits: "A principal can read an invoice when the object is in its tenant." On the twin lab it found every cross-tenant read the full principal × object matrix shows, using 7 requests instead of 56 ([spec](docs/specs/policy-learning.md)).
+
 **On a third-party app too:** [VAmPI](lab/thirdparty/vampi/README.md), a vulnerable API someone else wrote, has a `vulnerable=1/0` switch, so it's a twin pair vf didn't design. Its vulnerable instance gives exactly its three documented bugs as findings (BOLA at AC:L, admin registration at PR:N, another user's password at VC:H/VI:H); its fixed instance gives 0.
 
 **Phase 2's exit checks hold on the twin lab:** a second party reproduces every finding with their own accounts (11/11, 0/11 on the fixed twin); an excluded type is never reported (T4); severity never exceeds evidence (impact must be exercised to count, sub-tests that didn't run only ever lower it); every report opens with claim, principal, caveat and decision.
@@ -92,6 +94,7 @@ crates/
   vf-search   local-first search; private-program details never leave the machine
   vf-intent   Intent Mining: what the app's own UI offers each principal; declared statements from docs
   vf-method   the Method Engine: plans by learned value, receding-horizon execution, fixed-order baseline
+  vf-learn    Policy Learning: the app's authorization rule as a readable learned model, by active experiments
 lab/
   twinlab     twin app: --variant vulnerable | fixed; vf-tests/ is the exit-gate suite
   noteslab    a second, distinct lab app with its fixed twin (techniques must verify on two apps)
