@@ -78,6 +78,26 @@ pub struct State {
     pub diffs: Vec<(usize, usize)>,
     pub finished: bool,
     pub paused: Option<String>,
+    /// The run's terminal state: `complete`, or `incomplete: <exact reason>` (never "done" by default).
+    #[serde(default)]
+    pub terminal: Option<String>,
+    /// What the coverage critic found missing at the end.
+    #[serde(default)]
+    pub gaps: Vec<String>,
+}
+
+/// The coverage critic (PLAN §0d): deterministic, after every pass. What isn't covered, and why.
+pub fn critic(s: &State) -> Vec<String> {
+    let mut gaps = Vec::new();
+    for e in s.coverage.entries.values() {
+        if !e.satisfied() {
+            gaps.push(format!("{} is under its minimum ({:?} reached, {:?} required)", e.label, e.reached, e.minimum));
+        }
+    }
+    for p in s.plays.iter().filter(|p| p.state == PlayState::Blocked) {
+        gaps.push(format!("play on {} is blocked: {}", p.asset, p.readiness.join("; ")));
+    }
+    gaps
 }
 
 fn store(path: &Path) -> rusqlite::Result<Connection> {
@@ -132,6 +152,7 @@ impl<'a, A: Approver + ?Sized> Campaign<'a, A> {
         if !r1.ok {
             s.readiness = r1.requests.clone();
             s.paused = Some("R1 launch readiness failed".into());
+            s.terminal = Some("incomplete: R1 launch readiness failed (see the readiness requests)".into());
             save(&self.state_db, &s).map_err(|e| e.to_string())?;
             return Ok(s);
         }
@@ -338,6 +359,13 @@ impl<'a, A: Approver + ?Sized> Campaign<'a, A> {
             s.finished = true;
             s.paused = None;
         }
+        s.gaps = critic(&s);
+        s.terminal = Some(match (&s.paused, s.finished, s.gaps.is_empty()) {
+            (Some(p), _, _) => format!("incomplete: {p}"),
+            (None, false, _) => "incomplete: stopped before its hours were up (resumable)".into(),
+            (None, true, false) => format!("incomplete: {} coverage gap(s), listed", s.gaps.len()),
+            (None, true, true) => "complete".into(),
+        });
         save(&self.state_db, &s).map_err(|e| e.to_string())?;
         Ok(s)
     }
@@ -405,6 +433,13 @@ impl Funnel {
 
 pub fn markdown(s: &State, ranked_top: &[(String, f64)]) -> String {
     let mut out = s.coverage.markdown();
+    out.push_str(&format!("\n**Run: {}.**\n", s.terminal.as_deref().unwrap_or("incomplete: still running")));
+    if !s.gaps.is_empty() {
+        out.push_str("\n## Coverage gaps\n\n");
+        for g in &s.gaps {
+            out.push_str(&format!("- {g}\n"));
+        }
+    }
     out.push_str(&Funnel::of(s).markdown());
     out.push_str(&format!(
         "\n{} recon passes, {} requests, {} status lines, {} re-arms{}.\n",

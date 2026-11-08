@@ -32,6 +32,8 @@ vf-recon = { path = "crates/vf-recon" }
 vf-rank = { path = "crates/vf-rank" }
 vf-supervisor = { path = "crates/vf-supervisor" }
 vf-coverage = { path = "crates/vf-coverage" }
+vf-memory = { path = "crates/vf-memory" }
+vf-search = { path = "crates/vf-search" }
 twinlab = { path = "lab/twinlab" }
 
 serde = { version = "1.0", features = ["derive"] }

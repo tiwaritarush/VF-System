@@ -82,6 +82,7 @@ async fn a_48_hour_campaign_runs_unattended_and_covers_every_scope_entry() {
         };
         let s = camp.run(Utc::now(), &r).await.unwrap();
         assert!(s.passes == 0 && s.requests == 0 && s.paused.is_some(), "nothing runs without R1");
+        assert!(s.readiness.iter().any(|q| q.contains("B_member")), "a readiness request, not more plans");
     }
 
     let mut kernel = Kernel::new(scope.clone());
@@ -107,11 +108,16 @@ async fn a_48_hour_campaign_runs_unattended_and_covers_every_scope_entry() {
     };
     let s = camp.run(start, &ready).await.unwrap();
     assert!(!s.finished && s.passes == 4, "passes at 0, 6, 12 and 18 h: {}", s.passes);
+    assert!(
+        s.terminal.as_deref().is_some_and(|t| t.starts_with("incomplete")),
+        "a stopped run never claims completeness"
+    );
     // Resumed: it picks up at hour 20 and finishes.
     let mut camp = Campaign { opts: Options { stop_after: None, ..opts }, ..camp };
     let s = camp.run(start, &ready).await.unwrap();
 
     assert!(s.finished && s.paused.is_none(), "{:?}", s.paused);
+    assert_eq!(s.terminal.as_deref(), Some("complete"), "{:?}", s.gaps);
     assert_eq!(s.passes, 8, "recon at 0, 6, …, 42 h");
     assert_eq!(s.diffs.len(), 7);
     assert!(s.diffs.iter().all(|d| *d == (0, 0)), "an unchanged app diffs empty: {:?}", s.diffs);

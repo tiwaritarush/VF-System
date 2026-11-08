@@ -1,0 +1,25 @@
+[package]
+name = "vf-memory"
+description = "Memory across campaigns: verdicts kept under stable fingerprints (confirmed, needs validation, rejected, proven secure) with carry-forward rules, negative evidence for ranking, learned notes that count only once linked to a verified outcome, and the in-RAM Target Dossier."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+vf-recon.workspace = true
+vf-rank.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+rusqlite.workspace = true
+chrono.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+url.workspace = true
+
+[lints]
+workspace = true

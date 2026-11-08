@@ -399,6 +399,15 @@ pub struct Ranker {
     pub weights: Weights,
     /// Per asset family (kind + method class): Beta(α, β) of verified vs refuted, for exploration.
     pub families: BTreeMap<String, (f64, f64)>,
+    /// Per surface (`METHOD shape`): a log-odds offset from outcomes on that very endpoint. A proven
+    /// boundary lowers it, a verified finding raises it, independently of the shared feature weights
+    /// (the known-defense record: the same target isn't re-hunted for the same claim).
+    #[serde(default)]
+    pub surfaces: BTreeMap<String, f64>,
+}
+
+fn surface(a: &Asset) -> String {
+    format!("{} {}", a.method, a.shape())
 }
 
 /// One asset per (method, template): the same endpoint on several hosts of one app is one thing to test.
@@ -423,9 +432,16 @@ fn family(a: &Asset) -> String {
 
 impl Ranker {
     pub fn p(&self, f: &BTreeMap<Feature, f64>) -> f64 {
-        let z =
-            self.weights.bias + f.iter().map(|(k, v)| self.weights.w.get(k).copied().unwrap_or(0.0) * v).sum::<f64>();
-        sigmoid(z)
+        sigmoid(self.z(f))
+    }
+
+    fn z(&self, f: &BTreeMap<Feature, f64>) -> f64 {
+        self.weights.bias + f.iter().map(|(k, v)| self.weights.w.get(k).copied().unwrap_or(0.0) * v).sum::<f64>()
+    }
+
+    /// P for one asset: the shared model plus what's known about this very endpoint.
+    pub fn p_asset(&self, a: &Asset, f: &BTreeMap<Feature, f64>) -> f64 {
+        sigmoid(self.z(f) + self.surfaces.get(&surface(a)).copied().unwrap_or(0.0))
     }
 
     /// Every asset, best expected value first (ties by key, so it's deterministic). An endpoint served on
@@ -435,7 +451,7 @@ impl Ranker {
             .into_iter()
             .map(|a| {
                 let f = features(a, g);
-                let (p, i, c) = (self.p(&f), impact(a, &f), cost(&f));
+                let (p, i, c) = (self.p_asset(a, &f), impact(a, &f), cost(&f));
                 Ranked { key: a.key(), ev: p * i / c, p, impact: i, cost: c, features: f.keys().copied().collect() }
             })
             .collect();
@@ -451,7 +467,7 @@ impl Ranker {
             .into_iter()
             .map(|a| {
                 let f = features(a, g);
-                let p0 = self.p(&f);
+                let p0 = self.p_asset(a, &f);
                 let (va, vb) = self.families.get(&family(a)).copied().unwrap_or((0.0, 0.0));
                 // A weak prior (strength 4) around the model's estimate, plus observed outcomes.
                 let p = rng.beta(1.0 + 4.0 * p0 + va, 1.0 + 4.0 * (1.0 - p0) + vb);
@@ -469,7 +485,9 @@ impl Ranker {
         let Some(a) = g.assets.get(key) else { return };
         let f = features(a, g);
         let y = if outcome == Outcome::Verified { 1.0 } else { 0.0 };
-        let err = y - self.p(&f);
+        let err = y - self.p_asset(a, &f);
+        let off = self.surfaces.entry(surface(a)).or_insert(0.0);
+        *off = (*off + if y > 0.5 { 1.5 } else { -1.5 }).clamp(-4.0, 4.0);
         let rate = 0.3;
         self.weights.bias += rate * err;
         for (k, v) in &f {

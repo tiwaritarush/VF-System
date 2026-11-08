@@ -78,6 +78,21 @@ The working checklist against [PLAN.md §8](PLAN.md). Every item is either **don
 | Catalog: 14 third-party tools pinned (release tag commit, license from that commit, recipes; SecLists and nuclei-templates pinned, wordlists by SHA-256) | pinned, **not built** | building and running third-party code in this environment needs the operator's permission; `vf fabric build <manifest> --yes` builds one. Until a tool has run against the twin lab, its flags are unverified (a wrong flag can fail a run, not widen it) |
 | DNS egress, SOCKS, per-run principal tokens, SBOM/scan/signature checks and golden-test quarantine for tool images | open | spec "Not yet" |
 
-## Phase 3c onward
+## Phase 3c: recon, ranking, coverage, Supervisor, memory, search ([spec](specs/campaign.md))
 
-Tracked here as each phase starts. Order: 3c (recon, ranking, coverage, supervisor, readiness), 4 (intent mining), 4b (Brain v1), 4c (Method Engine), 5 (policy learning), 6 (workflow learning).
+| Item | State | Verified by |
+|---|---|---|
+| `vf-recon`: Asset Graph from the scope, a kernel-governed crawler (HTML, JS bundles, robots, sitemaps, OpenAPI, CSP, redirects, well-known probes), wildcards as targets, alias and mirror detection, a per-principal read-only pass, checkpoint/resume, snapshots and diffs, Bus and Fabric imports; `vf recon` | done | `recon_twin.rs`: **127/127 planted assets** on the twin (now with a realistic site: pages, help center, blog, locales, OpenAPI, robots, sitemap, 4 subdomains; `lab/twinlab/assets.toml`, checked to exist on both twins) |
+| `vf-rank`: EV = P × impact ÷ cost from documented OWASP API Top 10 signals; live learning (shared weights plus a per-surface offset); Thompson exploration; `vf rank` | done | `rank_twin.rs`: **all 8 planted-bug assets in the top 10%** (13 of 123; H1 at the cutoff, so narrow); content always below APIs; outcomes move rankings; held out on VAmPI (see the spec) |
+| `policy.unsafe_get` in the scope: GETs that write are writes to the kernel | done | `vf-policy` test; VAmPI's `/createdb` is now refused to recon |
+| `vf-coverage`: coverage ledger (entries per rule and per discovered host, tiers, minimum budgets, deprioritized with reasons), one-boundary plays with R2 (contract pre-read, principal pair, feature state, infrastructure) and readiness requests, R1, Tier 1 basic checks and hygiene, lead investigation with siblings, coverage critic, terminal state `complete` / `incomplete: reason`, funnel | done | `l1_campaign.rs` |
+| `vf-supervisor`: loops, repeated tests, stalls, neglect, target health, planning-to-evidence ratio, status lines | done | unit tests; no interventions in the L1 campaign once false stalls and alias minimums were fixed |
+| **Exit: a 48-hour lab campaign runs unattended without stalling; every scope item reaches its minimum tier** | done (virtual clock, real target and requests) | `l1_campaign.rs`: killed at hour 20 and resumed; 8 change-watch passes, 5 re-arms, every entry at its minimum, terminal state `complete`. A wall-clock 48-hour run is an operator exercise (`realtime`) |
+| `vf-memory`: verdicts under stable fingerprints with carry-forward rules (suppress, re-verify, revalidate, open), negative evidence into ranking, notes only when linked or reviewed, the Target Dossier | done | unit test |
+| `vf-search`: local first, SearXNG with a confidentiality filter, sanitized and provenance-tagged results | done | **exit: private-program queries never leave the machine**, `private_queries.rs` |
+| Tool Fabric reads tool reports without following links | done | `vf-fabric` test (a lesson from PLAN §0d) |
+| Wall-clock 48-hour run; executing Tier 2 plays (L2) | open | L2 needs the engines to take plays from the scheduler (Phases 4 and 4c) |
+
+## Phase 4 onward
+
+Tracked here as each phase starts. Order: 4 (intent mining), 4b (Brain v1), 4c (Method Engine), 5 (policy learning), 6 (workflow learning).

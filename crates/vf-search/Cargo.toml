@@ -1,0 +1,27 @@
+[package]
+name = "vf-search"
+description = "Search service: search(query) and read(url) for engines and models. Local first (knowledge base, memory); web through a self-hosted SearXNG with a confidentiality filter, so private-program details never leave the machine; results provenance-tagged and sanitized."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+vf-core.workspace = true
+vf-kb.workspace = true
+vf-memory.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+reqwest.workspace = true
+url.workspace = true
+regex.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+axum.workspace = true
+vf-core.workspace = true
+
+[lints]
+workspace = true
