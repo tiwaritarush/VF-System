@@ -120,6 +120,7 @@ async fn discover(variant: twinlab::Variant, with_browser: bool) -> Out {
             run_nonce: format!("g{n}"),
             approver: &mut LabAutoApprove,
             lab_intent: None,
+            ui: None,
         };
         let report = exec.run(&test, &subs, &mut cfg).await.unwrap();
         let s = vf_exec::suite::summarize(&report);

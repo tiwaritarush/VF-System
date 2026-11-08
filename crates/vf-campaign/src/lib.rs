@@ -314,6 +314,7 @@ pub async fn work(
             run_nonce: format!("{run_prefix}-j{}-a{}", job.id, job.attempts),
             approver: &mut *approver,
             lab_intent: job.spec.lab_intent,
+            ui: None,
         };
         match exec.run(&test, &subs, &mut cfg).await {
             Ok(report) => match (exec.session_failure(), &report) {

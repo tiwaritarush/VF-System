@@ -8,6 +8,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+vf-intent.workspace = true
 vf-core.workspace = true
 vf-policy.workspace = true
 vf-http.workspace = true

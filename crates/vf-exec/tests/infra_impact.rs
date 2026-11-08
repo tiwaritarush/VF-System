@@ -61,6 +61,7 @@ async fn run(lab: &Lab, test: &TestFile) -> RunReport {
         run_nonce: "imp".into(),
         approver: &mut LabAutoApprove,
         lab_intent: Some(false),
+        ui: None,
     };
     exec.run(test, &[], &mut cfg).await.unwrap()
 }

@@ -120,6 +120,7 @@ async fn every_finding_reproduces_for_someone_else_and_none_on_the_fixed_twin() 
                 run_nonce: format!("op{n}"),
                 approver: &mut LabAutoApprove,
                 lab_intent: gt.intended(&case.scenario),
+                ui: None,
             };
             let report = exec.run(&test, &subs, &mut cfg).await.unwrap();
             if let RunReport::Gated { outcome: Outcome::Finding(f), evidence } = &report {

@@ -101,6 +101,10 @@ fn corpus() -> Vec<Step> {
         step("GET", "/api/v1/directory?email=b_owner@lab.test", None, None),
         step("GET", "/api/v1/me", Some("vfk_seed_a_owner_minted_member"), None),
         step("GET", "/api/v1/invoices", Some("vfk_seed_a_owner_minted_member"), None),
+        // The console states intent: it has to be the same on both twins, for every role.
+        step("GET", "/app/console", Some("A_member"), None),
+        step("GET", "/app/console", Some("A_owner"), None),
+        step("GET", "/app/console", Some("B_member"), None),
     ]
 }
 

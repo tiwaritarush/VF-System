@@ -79,6 +79,7 @@ pub fn router_with(variant: Variant, options: Options) -> Router {
         .route("/static/app.js", get(static_app_js))
         .route("/app/activity.html", get(activity_page))
         .route("/api/v1/activity", get(activity))
+        .route("/app/console", get(console))
         .route("/lab/health", get(health))
         .route("/lab/reset", post(reset))
         .route("/lab/mailbox/{user}", get(mailbox))
@@ -918,4 +919,83 @@ async fn set_user_role(State(app): State<App>, headers: HeaderMap, Path(name): P
         }
         _ => not_found(),
     }
+}
+
+/// The signed-in console: what the app's own UI offers this user. The **same on both twins** (the UI states
+/// the app's intent; the fixes are in the API). Intent mining reads it as each principal.
+async fn console(State(app): State<App>, headers: HeaderMap) -> Response {
+    let db = app.db();
+    let w = require!(db, headers);
+    if w.is_key {
+        return reply(403, json!({"error": "users only"}));
+    }
+    let admin = matches!(w.level, Role::Owner | Role::Admin);
+    let me = &w.user;
+    let mut h = format!("<h1>Console</h1><p id=\"who\">{me} ({}) in tenant {}</p>", w.level.name(), w.tenant);
+    // Invoices: the tenant's own, read through v2 (the app's current API); anyone can create one.
+    h.push_str("<section id=\"invoices\"><h2>Invoices</h2><ul>");
+    for i in db.invoices.values().filter(|i| i.tenant == w.tenant) {
+        h.push_str(&format!("<li><a href=\"/api/v2/invoices/{0}\">Invoice {0}</a></li>", i.id));
+    }
+    h.push_str("</ul><form method=\"post\" action=\"/api/v1/invoices\"><input name=\"amount\"><input name=\"note\"><button>New invoice</button></form></section>");
+    // Projects: the ones you're a member of (admins: every project in the tenant). Admins may delete them.
+    h.push_str("<section id=\"projects\"><h2>Projects</h2><ul>");
+    for p in db.projects.values().filter(|p| p.tenant == w.tenant && (admin || p.members.contains(me))) {
+        h.push_str(&format!("<li><a href=\"/api/v1/projects/{0}\">{1}</a>", p.id, p.name));
+        if admin {
+            h.push_str(&format!(
+                " <form method=\"post\" data-method=\"DELETE\" action=\"/api/v2/projects/{0}\"><button>Delete</button></form>\
+                 <form method=\"post\" data-method=\"PUT\" action=\"/api/v1/projects/{0}/notes\"><input name=\"internal_notes\"><button>Save notes</button></form>",
+                p.id
+            ));
+        }
+        h.push_str("</li>");
+    }
+    h.push_str("</ul>");
+    if admin {
+        h.push_str("<a href=\"/api/v1/export/projects\">Export all projects</a>");
+    }
+    h.push_str("<h3>Public projects</h3><ul>");
+    for p in db.projects.values().filter(|p| p.public) {
+        h.push_str(&format!("<li><a href=\"/api/v1/projects/{0}\">{1}</a></li>", p.id, p.name));
+    }
+    h.push_str("</ul></section>");
+    // Events: only in projects you belong to (admins: all of the tenant's).
+    h.push_str("<section id=\"events\"><h2>Events</h2><ul>");
+    for e in db.events.values() {
+        let Some(p) = db.projects.get(&e.project) else { continue };
+        if p.tenant == w.tenant && (admin || p.members.contains(me)) {
+            h.push_str(&format!("<li><a href=\"/api/v1/events/{0}\">{0}</a></li>", e.id));
+        }
+    }
+    h.push_str("</ul></section>");
+    // API keys: members pick scopes; only admins set a level or a role.
+    h.push_str("<section id=\"keys\"><h2>API keys</h2><form method=\"post\" action=\"/api/v1/keys\"><input name=\"name\"><select name=\"scopes\"><option>invoices:read</option></select>");
+    if admin {
+        h.push_str("<select name=\"level\"><option>member</option><option>admin</option></select><input name=\"role_id\"><input name=\"role\">");
+    }
+    h.push_str("<button>Create key</button></form></section>");
+    // Webhooks: everyone sees them; only admins rotate or reveal the signing secret.
+    h.push_str("<section id=\"webhooks\"><h2>Webhooks</h2><ul>");
+    for wh in db.webhooks.values().filter(|x| x.tenant == w.tenant) {
+        h.push_str(&format!("<li>{}", wh.url));
+        if admin {
+            h.push_str(&format!(" <form method=\"post\" data-method=\"PUT\" action=\"/api/v1/webhooks/{0}/secret\"><button>Rotate secret</button></form>", wh.id));
+        }
+        h.push_str("</li>");
+    }
+    h.push_str("</ul></section>");
+    // Account: everyone sees the account and its settings; admins manage roles.
+    h.push_str("<section id=\"account\"><h2>Account</h2><a href=\"/api/v1/account\">Account</a> <a href=\"/api/v1/account/settings\">Settings</a> <a href=\"/api/v1/users\">People</a>");
+    if admin {
+        for u in db.users.values().filter(|u| u.tenant == w.tenant) {
+            h.push_str(&format!(" <form method=\"post\" data-method=\"PUT\" action=\"/api/v1/users/{}/role\"><input name=\"role\"><button>Set role</button></form>", u.name));
+        }
+    }
+    h.push_str("</section><section id=\"profile\"><h2>Profile</h2><form method=\"post\" data-method=\"PATCH\" action=\"/api/v1/me\"><input name=\"display_name\"><button>Save</button></form></section>");
+    (
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        format!("<!doctype html><html><head><title>Console · TwinBill</title></head><body>{h}</body></html>"),
+    )
+        .into_response()
 }

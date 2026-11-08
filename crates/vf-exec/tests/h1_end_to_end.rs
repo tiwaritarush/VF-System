@@ -38,8 +38,13 @@ async fn run_h1(variant: twinlab::Variant) -> (RunReport, std::path::PathBuf) {
     let _ = std::fs::remove_file(&path);
     let mut ledger = Ledger::create(&path).unwrap();
     let mut approver = LabAutoApprove;
-    let mut cfg =
-        RunConfig { campaign_key: [7; 32], run_nonce: format!("t{port}"), approver: &mut approver, lab_intent: None };
+    let mut cfg = RunConfig {
+        campaign_key: [7; 32],
+        run_nonce: format!("t{port}"),
+        approver: &mut approver,
+        ui: None,
+        lab_intent: None,
+    };
     let test = TestFile::load_toml(TEST).unwrap();
     let sub = TestFile::load_toml(SUBTEST).unwrap();
     let report = Executor::new(&mut kernel, &mut client, &mut ledger).run(&test, &[sub], &mut cfg).await.unwrap();

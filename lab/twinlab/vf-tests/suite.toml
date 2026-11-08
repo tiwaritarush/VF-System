@@ -1,6 +1,8 @@
 # The Phase 1 exit-gate suite: every scenario as a vf test, run against both twins.
 # Expected outcomes live in ../ground_truth.toml; crates/vf-exec/tests/lab_suite.rs compares them.
 format = "vf.lab-suite/1"
+# Intent Mining: read the app's console as each principal; what its UI offers whom is an intent signal.
+ui_pages = ["/app/console"]
 
 [[case]]
 scenario = "H1"

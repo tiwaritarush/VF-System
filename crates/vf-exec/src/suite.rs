@@ -14,6 +14,10 @@ use crate::{Approver, ExecError, Executor, RunConfig, RunReport};
 #[serde(deny_unknown_fields)]
 pub struct Suite {
     pub format: String,
+    /// UI pages (paths on the scope's first `url` rule) to read as each principal before the suite runs:
+    /// the app's UI-implied policy becomes an intent signal (Intent Mining).
+    #[serde(default)]
+    pub ui_pages: Vec<String>,
     pub case: Vec<Case>,
 }
 
@@ -57,6 +61,14 @@ impl GroundTruth {
 
     pub fn intended(&self, scenario: &str) -> Option<bool> {
         self.scenarios.get(scenario)?.get("intended")?.as_bool()
+    }
+
+    /// The same expectations, but no lab intent: every intent signal has to come from the app itself.
+    pub fn without_intent(mut self) -> Self {
+        for t in self.scenarios.values_mut() {
+            t.remove("intended");
+        }
+        self
     }
 
     /// The expectation table for `twin` (`"vulnerable"` or `"fixed"`).
@@ -182,6 +194,22 @@ pub async fn run_suite(
     if suite.format != "vf.lab-suite/1" {
         return Err(ExecError::Config("expected format \"vf.lab-suite/1\"".into()));
     }
+    let ui = if suite.ui_pages.is_empty() {
+        None
+    } else {
+        let base = exec
+            .scope
+            .scope
+            .in_rules
+            .iter()
+            .find_map(|r| r.url.as_deref().and_then(|u| url::Url::parse(u).ok()))
+            .ok_or_else(|| ExecError::Config("ui_pages need a url rule in the scope".into()))?;
+        let pages: Vec<url::Url> = suite.ui_pages.iter().filter_map(|p| base.join(p).ok()).collect();
+        let policy = vf_intent::mine(exec.kernel, exec.client, exec.ledger, &mut *approver, &pages)
+            .await
+            .map_err(|e| ExecError::Config(format!("intent mining: {e}")))?;
+        Some(policy)
+    };
     let load = |f: &str| -> Result<TestFile, ExecError> {
         TestFile::load_toml(&read(f)?).map_err(|e| ExecError::Config(format!("{f}: {e}")))
     };
@@ -196,6 +224,7 @@ pub async fn run_suite(
             run_nonce: format!("{run_prefix}-{}-{n}", case.scenario.to_lowercase()),
             approver: &mut *approver,
             lab_intent: gt.intended(&case.scenario),
+            ui: ui.as_ref(),
         };
         let report = exec.run(test, &subs, &mut cfg).await?;
         let ledger_range = exec.last_ledger_range();

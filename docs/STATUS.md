@@ -93,6 +93,17 @@ The working checklist against [PLAN.md §8](PLAN.md). Every item is either **don
 | Tool Fabric reads tool reports without following links | done | `vf-fabric` test (a lesson from PLAN §0d) |
 | Wall-clock 48-hour run; executing Tier 2 plays (L2) | open | L2 needs the engines to take plays from the scheduler (Phases 4 and 4c) |
 
-## Phase 4 onward
+## Phase 4: Intent Mining ([spec](specs/intent.md))
 
-Tracked here as each phase starts. Order: 4 (intent mining), 4b (Brain v1), 4c (Method Engine), 5 (policy learning), 6 (workflow learning).
+| Item | State | Verified by |
+|---|---|---|
+| `vf-intent`: UI pages read as each principal through the kernel; actions, fields and objects each UI offers; judgments (object, action, field, offered); declared statements mined from docs; `vf intent ui` / `vf intent docs` | done | unit tests; live against the running twin |
+| The executor turns the UI's judgment of the attacker's own requests into `UiPolicy` intent, re-reading the UI as the attacker and the victim after setup; "offered" only for reads | done | `lab_suite.rs` |
+| The twin's role-aware console, identical on both twins | done | `tests/differential.rs` |
+| **Exit: the twin's intended traps are design questions, from mined intent** | done | `intent_mined_from_the_app_classifies_the_traps_without_lab_ground_truth`: with no lab ground truth, T1 and T3 are design questions, 8 bugs stay findings, F4 and F6 are asked about rather than guessed |
+| H2, H3, F3, F5 no longer need `lab_ground_truth` | done | ground truth updated; the exit gate passes (12 / 0) |
+| Response-field-level UI intent, JS-rendered UI, model-parsed docs | open | spec "Not yet" |
+
+## Phase 4b onward
+
+Tracked here as each phase starts. Order: 4b (Brain v1), 4c (Method Engine), 5 (policy learning), 6 (workflow learning).

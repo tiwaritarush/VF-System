@@ -1,0 +1,25 @@
+[package]
+name = "vf-intent"
+description = "Intent Mining: the app's own UI, read as each principal, says which actions, fields and objects it offers whom (UI-implied policy); docs are mined into declared statements (the weak signal)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+vf-core.workspace = true
+vf-policy.workspace = true
+vf-http.workspace = true
+vf-ledger.workspace = true
+vf-session.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+regex.workspace = true
+url.workspace = true
+chrono.workspace = true
+sha2.workspace = true
+hex.workspace = true
+
+[lints]
+workspace = true

@@ -148,6 +148,17 @@ enum Cmd {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// Intent Mining: what the app's UI offers each principal, or what its docs declare.
+    Intent {
+        /// `ui` (read UI pages as each principal) or `docs` (mine statements from documentation pages).
+        #[arg(value_parser = ["ui", "docs"])]
+        what: String,
+        /// Paths (on the scope's first url rule) or full URLs to read.
+        #[arg(required = true)]
+        pages: Vec<String>,
+        #[command(flatten)]
+        target: Target,
+    },
     /// Ranking: every asset in the recon graph by expected value (P(verified) × impact ÷ cost).
     Rank {
         #[arg(long, default_value = ".vf/recon.sqlite")]
@@ -1382,6 +1393,7 @@ fn run(cli: Cli) -> Result<String, Fail> {
                         run_nonce: l.nonce.clone(),
                         approver: l.approver.as_mut(),
                         lab_intent,
+                        ui: None,
                     };
                     let mut exec = vf_exec::Executor::new(&mut l.kernel, &mut l.client, &mut l.ledger)
                         .with_episodes(&mut l.episodes);
@@ -1615,6 +1627,61 @@ fn run(cli: Cli) -> Result<String, Fail> {
             }
             Ok(text)
         }
+        Cmd::Intent { what, pages, target } => {
+            let mut l = live(&target)?;
+            let scope = l.kernel.scope().clone();
+            let base = scope
+                .scope
+                .in_rules
+                .iter()
+                .find_map(|r| r.url.as_deref().and_then(|u| url::Url::parse(u).ok()))
+                .ok_or_else(|| Fail("the scope needs a url rule to resolve paths against".into(), 2))?;
+            let urls: Vec<url::Url> =
+                pages.iter().filter_map(|p| url::Url::parse(p).or_else(|_| base.join(p)).ok()).collect();
+            let rt = runtime()?;
+            if what == "ui" {
+                let policy = rt
+                    .block_on(vf_intent::mine(&mut l.kernel, &mut l.client, &mut l.ledger, l.approver.as_mut(), &urls))
+                    .map_err(|e| Fail(e, 1))?;
+                let mut out = String::new();
+                for (p, o) in &policy.by_principal {
+                    out.push_str(&format!("{p}: {} actions, {} objects\n", o.actions.len(), o.objects.len()));
+                    for (a, f) in &o.actions {
+                        let fields = if f.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" [{}]", f.iter().cloned().collect::<Vec<_>>().join(", "))
+                        };
+                        out.push_str(&format!("  {a}{fields}\n"));
+                    }
+                }
+                return Ok(out.trim_end().to_string());
+            }
+            // Docs: fetch each page anonymously through the kernel, mine statements, print them for review.
+            let mut out = String::from(
+                "# Mined from documentation: declared intent, the weakest signal. Review before adding to [documentation].\n",
+            );
+            for u in &urls {
+                let intent = vf_policy::RequestIntent::new(
+                    vf_core::dsl::Method::Get,
+                    u.clone(),
+                    "anonymous",
+                    vf_core::scope::CapabilityClass::C2,
+                );
+                let armed = l
+                    .kernel
+                    .authorize(intent, chrono::Utc::now(), None)
+                    .map_err(|e| Fail(format!("kernel: {e}"), 1))?;
+                let x = rt.block_on(l.client.send(&armed)).map_err(|e| Fail(e.to_string(), 1))?;
+                for st in vf_intent::statements(&x.body) {
+                    out.push_str(&format!(
+                        "\n[[documentation.statement]]\n# {} {} {}\nsource = \"{u}\"\nquote = {:?}\n",
+                        st.role, st.verb, st.what, st.quote
+                    ));
+                }
+            }
+            Ok(out)
+        }
         Cmd::Rank { db, top, explore, json } => {
             let store = vf_recon::Store::open(&db).map_err(|e| Fail(e.to_string(), 2))?;
             let graph = store.graph().map_err(|e| Fail(e.to_string(), 2))?;
@@ -1698,6 +1765,7 @@ fn run(cli: Cli) -> Result<String, Fail> {
                             run_nonce: format!("{}-d{n}", l.nonce),
                             approver: l.approver.as_mut(),
                             lab_intent: None,
+                            ui: None,
                         };
                         let r = exec.run(test, &subs, &mut cfg).await;
                         runs.push(r.map(|r| (r, exec.last_ledger_range())));

@@ -433,7 +433,7 @@ pub async fn replay(
             p.value = Some(Value::String(principal.clone()));
         }
     }
-    let mut cfg = RunConfig { campaign_key, run_nonce: run_nonce.into(), approver, lab_intent: None };
+    let mut cfg = RunConfig { campaign_key, run_nonce: run_nonce.into(), approver, lab_intent: None, ui: None };
     exec.set_choice("replay", vec![test.test.id.clone()]);
     let report = exec.run(&test, &bundle.subtests, &mut cfg).await?;
     let verdict = match &report {

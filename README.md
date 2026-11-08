@@ -48,6 +48,8 @@ Credentials can live in the **OS keychain** (`vf vault put | import | check | rm
 
 **It runs a campaign by itself.** `vf recon` maps everything in scope through the kernel: the scope's rules and wildcards, HTML, JS bundles, robots, sitemaps, OpenAPI, CSP, subdomains, and a read-only pass as each principal. `vf rank` orders the surface by expected value and learns from every outcome. The coverage ledger gives every scope item its minimum before ranking spends the rest; plays are one boundary each and wait for readiness. A deterministic Supervisor stops loops and stalls, and the run ends `complete` or `incomplete` with a reason. On the twin lab, recon finds all 127 planted assets, all 8 planted-bug assets rank in the top 10%, and a 48-hour campaign (on a virtual clock, against the real target) survives a crash and resumes without a person ([spec](docs/specs/campaign.md)).
 
+**Intent comes from the app, not from a guess.** vf reads the app's UI as each principal. The actions, fields and objects it offers each one become an intent signal: the member's profile form has no `role` field, and only owners get a delete button. With no lab ground truth at all, the twin's intended traps come out as design questions and its real bugs as findings ([spec](docs/specs/intent.md)).
+
 **On a third-party app too:** [VAmPI](lab/thirdparty/vampi/README.md), a vulnerable API someone else wrote, has a `vulnerable=1/0` switch, so it's a twin pair vf didn't design. Its vulnerable instance gives exactly its three documented bugs as findings (BOLA at AC:L, admin registration at PR:N, another user's password at VC:H/VI:H); its fixed instance gives 0.
 
 **Phase 2's exit checks hold on the twin lab:** a second party reproduces every finding with their own accounts (11/11, 0/11 on the fixed twin); an excluded type is never reported (T4); severity never exceeds evidence (impact must be exercised to count, sub-tests that didn't run only ever lower it); every report opens with claim, principal, caveat and decision.
@@ -84,6 +86,7 @@ crates/
   vf-supervisor deterministic watchdog: loops, stalls, neglect, target health, planning ratio
   vf-memory   verdicts across campaigns by fingerprint, negative evidence, the Target Dossier
   vf-search   local-first search; private-program details never leave the machine
+  vf-intent   Intent Mining: what the app's own UI offers each principal; declared statements from docs
 lab/
   twinlab     twin app: --variant vulnerable | fixed; vf-tests/ is the exit-gate suite
   fabric      vf-probe (a tool built here, to prove the sandbox) and the pinned tool catalog

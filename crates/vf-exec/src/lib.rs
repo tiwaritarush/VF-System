@@ -46,6 +46,8 @@ pub struct RunConfig<'a> {
     pub approver: &'a mut dyn Approver,
     /// Lab ground truth for this scenario (`intended`), used only under a `lab` scope (ADR 0001).
     pub lab_intent: Option<bool>,
+    /// The app's UI-implied policy (Intent Mining): what its UI offers each principal.
+    pub ui: Option<&'a vf_intent::UiPolicy>,
 }
 
 #[derive(Debug)]
@@ -156,6 +158,10 @@ struct Observed {
     impact_sessions_fired: u32,
     /// An impact_baseline step didn't fire in some session: the impact channel isn't shown to work.
     impact_baseline_failed: bool,
+    /// Requests the attack and crossing steps sent in session 0: (principal, method, path, body fields).
+    acted: Vec<(String, String, String, BTreeSet<String>)>,
+    /// The UI read again as the attacker and the victim after setup, when the test's objects exist.
+    ui_live: Option<vf_intent::UiPolicy>,
     /// Credential canaries the attacker saw (a crossing or impact oracle fired on them).
     obtained: BTreeSet<String>,
     /// Credential canary → rotated by a cleanup step in every session so far.
@@ -492,9 +498,48 @@ impl<'a> Executor<'a> {
             if !subtests_done && !matches!(step.role, StepRole::Setup | StepRole::Baseline) {
                 self.subtests(subtests, candidate, b, obs, cfg).await?;
                 subtests_done = true;
+                // Intent Mining: the UI now, as the attacker and the victim, with the test's objects in it.
+                if session == 0
+                    && obs.ui_live.is_none()
+                    && let Some(ui) = cfg.ui
+                {
+                    let pages: Vec<url::Url> = ui.pages.iter().filter_map(|p| url::Url::parse(p).ok()).collect();
+                    let who: Vec<String> =
+                        std::iter::once(candidate.attacker.principal.clone()).chain(candidate.victim.clone()).collect();
+                    if let Ok(live) = vf_intent::mine_principals(
+                        self.kernel,
+                        self.client,
+                        self.ledger,
+                        &mut *cfg.approver,
+                        &pages,
+                        Some(&who),
+                    )
+                    .await
+                    {
+                        let mut merged = ui.clone();
+                        merged.by_principal.extend(live.by_principal);
+                        obs.ui_live = Some(merged);
+                    }
+                }
             }
             let repeats = if step.role == StepRole::Crossing { test.replay.attempts } else { 1 };
             for attempt in 0..repeats {
+                if session == 0 && attempt == 0 && matches!(step.role, StepRole::Attack | StepRole::Crossing) {
+                    if let Ok(i) = self.build_intent(step, b) {
+                        let fields = i
+                            .body
+                            .as_deref()
+                            .and_then(|b| serde_json::from_slice::<serde_json::Value>(b).ok())
+                            .and_then(|v| v.as_object().map(|o| o.keys().cloned().collect()))
+                            .unwrap_or_default();
+                        obs.acted.push((
+                            i.principal.clone(),
+                            format!("{:?}", i.method).to_ascii_uppercase(),
+                            i.url.path().to_string(),
+                            fields,
+                        ));
+                    }
+                }
                 let x = self.exchange(step, b, session, attempt, cfg).await?;
                 obs.wrote |= step.method.changes_state();
                 if let Some(req) = &step.require
@@ -1158,7 +1203,7 @@ impl<'a> Executor<'a> {
     }
 
     fn evidence(
-        &self,
+        &mut self,
         test: &TestFile,
         candidate: Candidate,
         obs: Observed,
@@ -1211,6 +1256,29 @@ impl<'a> Executor<'a> {
             .into_iter()
             .map(|(door, fired)| IntentSignal::StrictestDoor { door, denied: !fired })
             .collect();
+        // The app's own UI (Intent Mining): what the attacker's requests are, as its UI offers them. "Not
+        // offered" (an action, field or object the UI gives someone else) counts for any claim; "offered"
+        // only for a read, since offering an action says nothing about what it should produce.
+        if let Some(ui) = obs.ui_live.as_ref().or(cfg.ui) {
+            let attacker = candidate.attacker.principal.clone();
+            let judged: Vec<vf_intent::Judgment> = obs
+                .acted
+                .iter()
+                .filter(|(p, ..)| *p == attacker)
+                .filter_map(|(p, m, path, f)| ui.judge(p, candidate.victim.as_deref(), m, path, f))
+                .collect();
+            let read = matches!(candidate.claimed, vf_core::evidence::Authority::Read { .. });
+            if let Some(j) = judged.iter().find(|j| !j.offered) {
+                intent.push(IntentSignal::UiPolicy { offered: false });
+                let _ = self
+                    .ledger
+                    .append(Kind::Note, json!({"event": "intent", "ui_policy": "not_offered", "why": j.why}));
+            } else if let Some(j) = judged.iter().find(|j| j.offered).filter(|_| read) {
+                intent.push(IntentSignal::UiPolicy { offered: true });
+                let _ =
+                    self.ledger.append(Kind::Note, json!({"event": "intent", "ui_policy": "offered", "why": j.why}));
+            }
+        }
         if self.scope.scope.environment == vf_core::scope::Environment::Lab
             && let Some(intended) = cfg.lab_intent
         {

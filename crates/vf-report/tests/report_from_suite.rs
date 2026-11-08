@@ -75,6 +75,7 @@ async fn caveat_first_report_for_every_twin_finding() {
             run_nonce: format!("rp{n}"),
             approver: &mut LabAutoApprove,
             lab_intent: gt.intended(&case.scenario),
+            ui: None,
         };
         let report = exec.run(&test, &subs, &mut cfg).await.unwrap();
         if let RunReport::Gated { outcome: Outcome::Finding(f), evidence } = &report {

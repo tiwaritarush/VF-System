@@ -48,8 +48,13 @@ fn vault_for(scope: &ScopeFile) -> FileVault {
 }
 
 async fn run(variant: twinlab::Variant) -> Vec<CaseResult> {
+    run_with(variant, false).await
+}
+
+async fn run_with(variant: twinlab::Variant, app_intent_only: bool) -> Vec<CaseResult> {
     let dir = lab_dir().join("vf-tests");
     let gt = GroundTruth::parse(&std::fs::read_to_string(lab_dir().join("ground_truth.toml")).unwrap()).unwrap();
+    let gt = if app_intent_only { gt.without_intent() } else { gt };
     let port = twin(variant).await;
     let (id, key) = match variant {
         twinlab::Variant::Fixed => ("twinlab-fixed", "fixed"),
@@ -112,4 +117,30 @@ async fn fixed_twin_matches_ground_truth_and_has_zero_findings() {
     let r = run(twinlab::Variant::Fixed).await;
     assert!(r.iter().all(|c| c.summary.outcome != "finding"), "0 findings on the fixed twin:\n{}", render(&r));
     assert!(r.iter().all(|c| c.mismatches.is_empty()), "fixed twin disagrees with ground truth:\n{}", render(&r));
+}
+
+/// Phase 4 exit check: with no lab ground truth at all, intent comes only from the app (its UI read as each
+/// principal, its stricter doors, the public flags it serves, its reviewed docs). The intended traps are
+/// design questions; every bug whose intent the app itself shows is still a finding; what the app's own
+/// signals don't settle is a design question too, never a guessed finding.
+#[tokio::test]
+async fn intent_mined_from_the_app_classifies_the_traps_without_lab_ground_truth() {
+    let r = run_with(twinlab::Variant::Vulnerable, true).await;
+    let out = |s: &str| r.iter().filter(|c| c.scenario == s).map(|c| c.summary.outcome.clone()).collect::<Vec<_>>();
+    for trap in ["T1", "T3"] {
+        assert_eq!(out(trap), ["design_question"], "{trap}: intended by design, said so by the app");
+    }
+    assert_eq!(out("T2"), ["void"]);
+    // Bugs the UI, a stricter door or the flow graph shows aren't intended: still findings, no lab help.
+    for bug in ["H1", "H2", "H3", "F1", "F2", "F3", "F5", "B1"] {
+        assert!(out(bug).iter().all(|o| o == "finding"), "{bug}: {:?}\n{}", out(bug), render(&r));
+    }
+    for c in r.iter().filter(|c| c.summary.outcome == "finding") {
+        assert!(!c.summary.caveats.iter().any(|x| x == "lab_ground_truth"), "{}: no lab intent was given", c.scenario);
+    }
+    // F4 (what a requested key turns into) and F6 (a secret field in a list): the app's own signals don't
+    // say, so vf asks rather than guesses.
+    for open in ["F4", "F6"] {
+        assert!(out(open).iter().all(|o| o == "design_question"), "{open}: {:?}", out(open));
+    }
 }

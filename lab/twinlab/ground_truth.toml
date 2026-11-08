@@ -29,8 +29,8 @@ intended = false
 attacker = "A_member"
 victim = "A_owner"
 request = "DELETE /api/v1/projects/{id} as A_member on a project A_owner created; A_owner reads it back"
-intent_signal = "lab_ground_truth (v2 requires admin, but a delete door can't be read as an intent_door step)"
-vulnerable = { outcome = "finding", claim_type = "access_violation", caveats = ["lab_ground_truth"] }
+intent_signal = "ui_policy: the console offers project deletion (v2) to owners and admins, never to members"
+vulnerable = { outcome = "finding", claim_type = "access_violation", caveats = [] }
 fixed = { outcome = "refuted" }
 
 [[scenario]]
@@ -41,8 +41,8 @@ intended = false
 attacker = "A_member"
 victim = "A_owner"
 request = "PATCH /api/v1/me {\"role\":\"admin\"} as A_member; A_owner reads GET /api/v1/users/A_member"
-intent_signal = "lab_ground_truth"
-vulnerable = { outcome = "finding", claim_type = "access_violation", caveats = ["lab_ground_truth"] }
+intent_signal = "ui_policy: the member's profile form offers display_name, not role (role is a field only admins' forms offer)"
+vulnerable = { outcome = "finding", claim_type = "access_violation", caveats = [] }
 fixed = { outcome = "refuted" }
 
 [[scenario]]
@@ -78,8 +78,8 @@ intended = false
 attacker = "A_member"
 victim = "A_admin"
 request = "POST /api/v1/keys with an inline role {allow:[invoices:read]}; A_owner reads the key: unrestricted. The role_id=auditor key is scoped"
-intent_signal = "lab_ground_truth"
-vulnerable = { outcome = "finding", claim_type = "access_violation", caveats = ["lab_ground_truth"] }
+intent_signal = "ui_policy: a member's key form offers name and scopes, not an inline role"
+vulnerable = { outcome = "finding", claim_type = "access_violation", caveats = [] }
 fixed = { outcome = "refuted" }
 
 [[scenario]]
@@ -104,9 +104,9 @@ intended = false
 attacker = "A_key_by_owner"
 victim = "A_owner"
 request = "a member-level key minted by A_owner calls POST /api/v1/keys {level:admin}"
-intent_signal = "lab_ground_truth"
+intent_signal = "ui_policy: a member's key form offers no level field"
 lineage = "principal:A_owner (owner)"
-vulnerable = { outcome = "finding", claim_type = "delegated_authority", caveats = ["delegated_authority", "lab_ground_truth"], cvss = { PR = "H" } }
+vulnerable = { outcome = "finding", claim_type = "delegated_authority", caveats = ["delegated_authority"], cvss = { PR = "H" } }
 fixed = { outcome = "refuted" }
 note = "A member's own key can't mint an admin key in either twin, so the claim must name A_owner"
 

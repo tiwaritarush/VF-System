@@ -124,8 +124,13 @@ async fn run_h1(owner: &str, attacker: &str, revoke: bool, answers: bool) -> Run
     let mut op = Operator { port, revoke_once: AtomicBool::new(revoke), answers_second_factor: answers, asked: vec![] };
     let (report, failure) = {
         let mut exec = Executor::new(&mut kernel, &mut client, &mut ledger);
-        let mut cfg =
-            RunConfig { campaign_key: [4; 32], run_nonce: "sk".into(), approver: &mut op, lab_intent: Some(false) };
+        let mut cfg = RunConfig {
+            campaign_key: [4; 32],
+            run_nonce: "sk".into(),
+            approver: &mut op,
+            lab_intent: Some(false),
+            ui: None,
+        };
         let report = exec.run(&test, &[], &mut cfg).await.unwrap();
         (report, exec.session_failure().map(String::from))
     };

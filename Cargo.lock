@@ -2529,6 +2529,7 @@ dependencies = [
  "vf-fabric",
  "vf-http",
  "vf-infra",
+ "vf-intent",
  "vf-kb",
  "vf-ledger",
  "vf-model",
@@ -2598,6 +2599,7 @@ dependencies = [
  "vf-core",
  "vf-http",
  "vf-infra",
+ "vf-intent",
  "vf-ledger",
  "vf-oracle",
  "vf-policy",
@@ -2668,6 +2670,24 @@ dependencies = [
  "thiserror",
  "tokio",
  "vf-core",
+]
+
+[[package]]
+name = "vf-intent"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "hex",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "url",
+ "vf-core",
+ "vf-http",
+ "vf-ledger",
+ "vf-policy",
+ "vf-session",
 ]
 
 [[package]]
