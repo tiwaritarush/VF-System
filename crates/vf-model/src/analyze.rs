@@ -39,6 +39,11 @@ pub struct Candidate {
     pub intent: Vec<Door>,
     /// A principal the allowing door refuses (the negative control).
     pub negative: String,
+    /// Where the negative control acts, when it isn't the allowing door: an anonymous attacker has no one
+    /// below it for that door to refuse, so its negative control is itself through the stricter door, which
+    /// does refuse it (the thing isn't simply public).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub negative_door: Option<Door>,
     /// Collection doors where the object's id was visible to the attacker (or to anyone): its ID source.
     pub id_sources: Vec<(Door, String)>,
     /// The ledger entries of the cells that show it.
@@ -169,13 +174,13 @@ pub fn analyze(m: &Model, scope: &ScopeFile) -> Analysis {
                     if !seen.insert(key) {
                         continue;
                     }
-                    let negative = m
+                    let refused = m
                         .principals
                         .iter()
                         .filter(|r| *r != p && *r != q && !sees(r, door))
                         .min_by_key(|r| *r != "anonymous")
-                        .cloned()
-                        .unwrap_or_else(|| "anonymous".into());
+                        .cloned();
+                    let (negative, negative_door) = negative_control(refused, q, deny[0]);
                     let evidence = [cell(q, &o.name, door, Access::Read), cell(q, &o.name, deny[0], Access::Read)]
                         .into_iter()
                         .flatten()
@@ -191,6 +196,7 @@ pub fn analyze(m: &Model, scope: &ScopeFile) -> Analysis {
                         door: door.clone(),
                         intent: deny.iter().take(2).map(|d| (*d).clone()).collect(),
                         negative,
+                        negative_door,
                         id_sources: id_sources.clone(),
                         evidence,
                     });
@@ -210,13 +216,13 @@ pub fn analyze(m: &Model, scope: &ScopeFile) -> Analysis {
                     "delete".to_string(),
                 );
                 if seen.insert(key) {
-                    let negative = m
+                    let refused = m
                         .principals
                         .iter()
                         .filter(|r| *r != p && *r != q && tested(r, door) && !allowed(r, door))
                         .min_by_key(|r| *r != "anonymous")
-                        .cloned()
-                        .unwrap_or_else(|| "anonymous".into());
+                        .cloned();
+                    let (negative, negative_door) = negative_control(refused, q, strict);
                     let evidence = [cell(q, &o.name, door, Access::Delete), cell(q, &o.name, strict, Access::Delete)]
                         .into_iter()
                         .flatten()
@@ -232,6 +238,7 @@ pub fn analyze(m: &Model, scope: &ScopeFile) -> Analysis {
                         door: (*door).clone(),
                         intent: vec![(*strict).clone()],
                         negative,
+                        negative_door,
                         id_sources,
                         evidence,
                     });
@@ -241,6 +248,18 @@ pub fn analyze(m: &Model, scope: &ScopeFile) -> Analysis {
     }
     let cells = m.cells.iter().filter(|c: &&Cell| c.access == Access::Read || c.access == Access::Delete).count();
     Analysis { candidates, leads, browser, cells }
+}
+
+/// The negative control for attacker `q`: a principal the allowing door refuses; failing that, anonymous on
+/// the same door (if anonymous sees it too, G5 says so and the anonymous candidate is the real one). When the
+/// attacker is anonymous itself there's no one below it: the control is anonymous through the stricter door,
+/// which refuses it by construction. Never the attacker on the allowing door, which would always fire.
+fn negative_control(refused: Option<String>, q: &str, stricter: &Door) -> (String, Option<Door>) {
+    match refused {
+        Some(r) => (r, None),
+        None if q != "anonymous" => ("anonymous".into(), None),
+        None => ("anonymous".into(), Some(stricter.clone())),
+    }
 }
 
 /// The lattice as Markdown: per object, principal × door, `✓` allowed, `·` denied; read cells list the fields
@@ -354,4 +373,24 @@ pub fn markdown(m: &Model, a: &Analysis, scope: &ScopeFile) -> String {
         }
     }
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn door(path: &str) -> Door {
+        Door { door: "api".into(), method: vf_core::dsl::Method::Get, path: path.into() }
+    }
+
+    #[test]
+    fn the_negative_control_is_never_the_attacker_on_the_allowing_door() {
+        let strict = door("/reports/{rep}");
+        // A principal the door refuses is the control, on the same door.
+        assert_eq!(negative_control(Some("C_member".into()), "B_member", &strict), ("C_member".into(), None));
+        // None refused, attacker signed in: anonymous on the same door (G5 then says if it's public).
+        assert_eq!(negative_control(None, "B_member", &strict), ("anonymous".into(), None));
+        // The attacker is anonymous: anonymous through the stricter door, which refuses it.
+        assert_eq!(negative_control(None, "anonymous", &strict), ("anonymous".into(), Some(strict.clone())));
+    }
 }

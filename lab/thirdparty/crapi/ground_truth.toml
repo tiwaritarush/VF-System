@@ -1,0 +1,61 @@
+# crAPI's documented challenges that are in vf's claimed class (vf.lab-ground-truth/1). Every other documented
+# challenge, and why vf doesn't claim it, is in README.md. crAPI has no fixed twin: there is no "fixed" side.
+format = "vf.lab-ground-truth/1"
+
+[[scenario]]
+id = "C1"
+kind = "third_party"
+title = "BOLA: GET /identity/api/v2/vehicle/{vehicleId}/location returns another user's vehicle location"
+intended = false
+vulnerable = { outcome = "finding", claim_type = "access_violation", caveats = [], cvss = { AC = "L", PR = "L" } }
+
+[[scenario]]
+id = "C2"
+kind = "third_party"
+title = "BOLA: GET /workshop/api/mechanic/mechanic_report?report_id= returns other users' reports"
+intended = false
+# Report ids are sequential, but vf doesn't demonstrate the attacker learning one (AC:H), and no door of
+# crAPI's own refuses the attacker: only ground truth says it's unintended.
+vulnerable = { outcome = "finding", claim_type = "access_violation", caveats = ["id_source_not_demonstrated", "lab_ground_truth"], cvss = { AC = "H", PR = "L" } }
+
+[[scenario]]
+id = "C4"
+kind = "third_party"
+title = "Excessive data exposure: community posts return authors' email and vehicle id"
+intended = false
+vulnerable = { outcome = "finding", claim_type = "access_violation", caveats = [], cvss = { AC = "L", PR = "L" } }
+
+[[scenario]]
+id = "C14"
+kind = "third_party"
+title = "Unauthenticated access: GET /workshop/api/shop/orders/{id} needs no session"
+intended = false
+# The order id comes from the owner's own list: vf doesn't show an anonymous visitor learning it (AC:H).
+vulnerable = { outcome = "finding", claim_type = "access_violation", caveats = ["id_source_not_demonstrated"], cvss = { AC = "H", PR = "N" } }
+
+# Documented and in vf's class, but vf can't put things back: re-uploading a video needs a multipart body,
+# which the DSL doesn't send. The first clean session's delete works (crossing fired, the anonymous delete
+# didn't, the user API refused it); the second has no video left to start from, so G3 holds it (and with no
+# cleanup step, G10 would).
+[[scenario]]
+id = "C7"
+kind = "third_party"
+title = "BFLA: DELETE /identity/api/v2/admin/videos/{id} deletes another user's video"
+intended = false
+vulnerable = { outcome = "lead", detail_contains = "G3" }
+
+# Refutation controls: behavior crAPI gets right. There's no fixed twin, so these are where a false positive
+# would show up.
+[[scenario]]
+id = "R1"
+kind = "third_party"
+title = "Control: GET /identity/api/v2/user/videos/{id} refuses other users"
+intended = false
+vulnerable = { outcome = "refuted" }
+
+[[scenario]]
+id = "R2"
+kind = "third_party"
+title = "Control: PUT /identity/api/v2/user/videos/{id} refuses other users"
+intended = false
+vulnerable = { outcome = "refuted" }

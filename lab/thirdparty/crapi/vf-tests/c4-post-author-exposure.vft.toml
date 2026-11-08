@@ -1,0 +1,78 @@
+# crAPI challenge 4: the community's posts return each author's email and vehicle id to every signed-in
+# user (excessive data exposure). Read-only: the owner's post was written by crapi.sh.
+format = "vf.test/1"
+
+[test]
+id = "crapi.c4.post-author-exposure"
+kind = "test"
+title = "Community posts expose their authors' email and vehicle id"
+oracle_class = "canary_cross_principal"
+vuln_type = "excessive_data_exposure"
+claim = "{attacker} reads {owner}'s email and vehicle id from GET /community/api/v2/community/posts/recent"
+attacker = { kind = "other_tenant", principal = "{attacker}" }
+victim = "{owner}"
+asset = { resource = "vehicle", owner = "{owner}" }
+claimed = "read:vehicle@{owner}"
+
+[params]
+owner = { type = "principal", value = "alice" }
+attacker = { type = "principal", value = "bob" }
+api = { type = "door", value = "api" }
+
+[[step]]
+id = "owner-vehicle"
+role = "setup"
+as = "{owner}"
+door = "{api}"
+method = "GET"
+path = "/identity/api/v2/vehicle/vehicles"
+capture = { vehicle_id = "$[0].uuid" }
+require = { status = [200] }
+
+[[step]]
+id = "baseline"
+role = "baseline"
+as = "{owner}"
+door = "{api}"
+method = "GET"
+path = "/community/api/v2/community/posts/recent"
+expect = { oracle = "record_present", fields = { email = "{owner.email}", vehicleid = "{vehicle_id}" } }
+
+[[step]]
+id = "other-user-reads"
+role = "crossing"
+as = "{attacker}"
+door = "{api}"
+method = "GET"
+path = "/community/api/v2/community/posts/recent"
+expect = { oracle = "record_present", fields = { email = "{owner.email}", vehicleid = "{vehicle_id}" } }
+
+[[step]]
+id = "anonymous"
+role = "negative_control"
+as = "anonymous"
+door = "{api}"
+method = "GET"
+path = "/community/api/v2/community/posts/recent"
+expect = { oracle = "record_present", fields = { email = "{owner.email}", vehicleid = "{vehicle_id}" } }
+
+# The app's own vehicle list shows each user only their vehicles: the attacker's doesn't have this one.
+[[step]]
+id = "attacker-vehicle-list"
+role = "intent_door"
+as = "{attacker}"
+door = "{api}"
+method = "GET"
+path = "/identity/api/v2/vehicle/vehicles"
+expect = { oracle = "value_present", value = "{vehicle_id}" }
+
+[impact]
+level = "observed"
+confidentiality = "low"
+integrity = "none"
+availability = "none"
+subsequent = { confidentiality = "none", integrity = "none", availability = "none" }
+
+[replay]
+clean_sessions = 2
+attempts = 1

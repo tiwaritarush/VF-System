@@ -1,0 +1,69 @@
+# Refutation control: crAPI checks ownership on GET /identity/api/v2/user/videos/{id}. Another user asking
+# for this video gets "Video not found", so vf must refute it. Read-only: the owner's video was uploaded by
+# crapi.sh, with an unguessable name.
+format = "vf.test/1"
+
+[test]
+id = "crapi.r1.video-read-refused"
+kind = "test"
+title = "Another user reads a video by its id (crAPI refuses)"
+oracle_class = "canary_cross_principal"
+vuln_type = "bola"
+claim = "{attacker} reads {owner}'s profile video through GET /identity/api/v2/user/videos/{{id}}"
+attacker = { kind = "other_tenant", principal = "{attacker}" }
+victim = "{owner}"
+asset = { resource = "video", owner = "{owner}" }
+claimed = "read:video@{owner}"
+
+[params]
+owner = { type = "principal", value = "alice" }
+attacker = { type = "principal", value = "bob" }
+api = { type = "door", value = "api" }
+
+[[step]]
+id = "owner-dashboard"
+role = "setup"
+as = "{owner}"
+door = "{api}"
+method = "GET"
+path = "/identity/api/v2/user/dashboard"
+capture = { video_id = "$.video_id", video_name = "$.video_name" }
+require = { status = [200] }
+
+[[step]]
+id = "baseline"
+role = "baseline"
+as = "{owner}"
+door = "{api}"
+method = "GET"
+path = "/identity/api/v2/user/videos/{video_id}"
+expect = { oracle = "record_present", fields = { video_name = "{video_name}" } }
+
+[[step]]
+id = "other-user-reads"
+role = "crossing"
+as = "{attacker}"
+door = "{api}"
+method = "GET"
+path = "/identity/api/v2/user/videos/{video_id}"
+expect = { oracle = "record_present", fields = { video_name = "{video_name}" } }
+
+[[step]]
+id = "anonymous"
+role = "negative_control"
+as = "anonymous"
+door = "{api}"
+method = "GET"
+path = "/identity/api/v2/user/videos/{video_id}"
+expect = { oracle = "record_present", fields = { video_name = "{video_name}" } }
+
+[impact]
+level = "observed"
+confidentiality = "low"
+integrity = "none"
+availability = "none"
+subsequent = { confidentiality = "none", integrity = "none", availability = "none" }
+
+[replay]
+clean_sessions = 2
+attempts = 1

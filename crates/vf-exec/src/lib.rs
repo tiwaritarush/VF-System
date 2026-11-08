@@ -1100,7 +1100,11 @@ impl<'a> Executor<'a> {
             });
             record(self, "std.public-by-design", SubTestKind::PreconditionProbe, Limitation::PublicByDesign, public)?;
 
-            let shared = if matches!(c.claimed, vf_core::evidence::Authority::Read { .. }) {
+            let shared = if c.attacker.kind == AttackerKind::Anonymous {
+                // Sharing names someone; an anonymous visitor is no one. Data that anyone may read is public,
+                // and that's std.public-by-design's question, not this one.
+                Ok((SubTestResult::RuledOut, json!({"reason": "an anonymous visitor has no identity to share with"})))
+            } else if matches!(c.claimed, vf_core::evidence::Authority::Read { .. }) {
                 let ids: Vec<String> = self
                     .scope
                     .principal(&c.attacker.principal)

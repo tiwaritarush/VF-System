@@ -1,0 +1,38 @@
+# ID source for vehicles: the community's recent posts carry each author's vehicle id, to any signed-in user.
+format = "vf.test/1"
+
+[test]
+id = "lib.v0.id-source.crapi-recent-posts"
+kind = "subtest"
+title = "Vehicle id listed in the community's recent posts"
+oracle_class = "canary_cross_principal"
+vuln_type = "bola"
+claim = "{attacker} can learn the vehicle id {vehicle_id} from GET /community/api/v2/community/posts/recent"
+attacker = { kind = "other_tenant", principal = "{attacker}" }
+asset = { resource = "vehicle", owner = "{owner}" }
+claimed = "read:vehicle@{owner}"
+
+[params]
+owner = { type = "principal" }
+attacker = { type = "principal" }
+# Bound from the parent's capture.
+vehicle_id = { type = "string" }
+api = { type = "door", value = "api" }
+
+[[step]]
+id = "recent-posts"
+role = "probe"
+as = "{attacker}"
+door = "{api}"
+method = "GET"
+path = "/community/api/v2/community/posts/recent"
+expect = { oracle = "value_present", value = "{vehicle_id}" }
+
+[subtest]
+limitation = "id_source_unknown"
+kind = "precondition_probe"
+confirmed_if = "not_fired"
+
+[replay]
+clean_sessions = 1
+attempts = 1

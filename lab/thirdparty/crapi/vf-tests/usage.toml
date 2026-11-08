@@ -1,0 +1,128 @@
+# Benign usage of crAPI: what each of our two users does with their own things, as a person would record it
+# through the proxy. No attacks and no knowledge of crAPI's challenges. `crapi.sh discover` fills the
+# @...@ values (each user's own vehicle, read from the app as that user) and runs `vf discover` on it.
+format = "vf.usage/1"
+
+[[existing]]
+name = "veh_a"
+resource = "vehicle"
+owner = "alice"
+id = "@ALICE_VEHICLE@"
+
+[[existing]]
+name = "veh_b"
+resource = "vehicle"
+owner = "bob"
+id = "@BOB_VEHICLE@"
+
+# alice: her garage, a community post, a mechanic, the shop.
+[[action]]
+as = "alice"
+door = "api"
+method = "GET"
+path = "/identity/api/v2/vehicle/vehicles"
+
+[[action]]
+as = "alice"
+door = "api"
+method = "GET"
+path = "/identity/api/v2/vehicle/{veh_a}/location"
+
+[[action]]
+as = "alice"
+door = "api"
+method = "POST"
+path = "/community/api/v2/community/posts"
+json = { title = "*", content = "*" }
+creates = { name = "post_a", resource = "post", id = "$.id" }
+
+[[action]]
+as = "alice"
+door = "api"
+method = "GET"
+path = "/community/api/v2/community/posts/{post_a}"
+
+[[action]]
+as = "alice"
+door = "api"
+method = "GET"
+path = "/community/api/v2/community/posts/recent"
+
+[[action]]
+as = "alice"
+door = "api"
+method = "POST"
+path = "/workshop/api/merchant/contact_mechanic"
+json = { mechanic_code = "TRAC_JHN", problem_details = "*", vin = "@ALICE_VIN@", mechanic_api = "http://crapi-web/workshop/api/mechanic/receive_report", repeat_request_if_failed = false, number_of_repeats = 1 }
+creates = { name = "rep_a", resource = "mechanic_report", id = "$.response_from_mechanic_api.id" }
+
+[[action]]
+as = "alice"
+door = "api"
+method = "GET"
+path = "/workshop/api/mechanic/mechanic_report?report_id={rep_a}"
+
+[[action]]
+as = "alice"
+door = "api"
+method = "GET"
+path = "/workshop/api/merchant/service_requests/@ALICE_VIN@"
+
+[[action]]
+as = "alice"
+door = "api"
+method = "GET"
+path = "/workshop/api/shop/orders/all"
+
+# bob does the same with his.
+[[action]]
+as = "bob"
+door = "api"
+method = "GET"
+path = "/identity/api/v2/vehicle/vehicles"
+
+[[action]]
+as = "bob"
+door = "api"
+method = "GET"
+path = "/identity/api/v2/vehicle/{veh_b}/location"
+
+[[action]]
+as = "bob"
+door = "api"
+method = "POST"
+path = "/community/api/v2/community/posts"
+json = { title = "*", content = "*" }
+creates = { name = "post_b", resource = "post", id = "$.id" }
+
+[[action]]
+as = "bob"
+door = "api"
+method = "GET"
+path = "/community/api/v2/community/posts/{post_b}"
+
+[[action]]
+as = "bob"
+door = "api"
+method = "POST"
+path = "/workshop/api/merchant/contact_mechanic"
+json = { mechanic_code = "TRAC_JHN", problem_details = "*", vin = "@BOB_VIN@", mechanic_api = "http://crapi-web/workshop/api/mechanic/receive_report", repeat_request_if_failed = false, number_of_repeats = 1 }
+creates = { name = "rep_b", resource = "mechanic_report", id = "$.response_from_mechanic_api.id" }
+
+[[action]]
+as = "bob"
+door = "api"
+method = "GET"
+path = "/workshop/api/mechanic/mechanic_report?report_id={rep_b}"
+
+[[action]]
+as = "bob"
+door = "api"
+method = "GET"
+path = "/workshop/api/merchant/service_requests/@BOB_VIN@"
+
+[[action]]
+as = "bob"
+door = "api"
+method = "GET"
+path = "/workshop/api/shop/orders/all"

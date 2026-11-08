@@ -1,0 +1,32 @@
+format = "vf.lab-suite/1"
+
+[[case]]
+scenario = "C1"
+test = "c1-vehicle-location-bola.vft.toml"
+subtests = ["sub-id-source-recent-posts.vft.toml"]
+
+[[case]]
+scenario = "C2"
+test = "c2-mechanic-report-bola.vft.toml"
+
+[[case]]
+scenario = "C4"
+test = "c4-post-author-exposure.vft.toml"
+
+[[case]]
+scenario = "C14"
+test = "c14-order-unauthenticated.vft.toml"
+
+# Refutation controls: crAPI enforces these, so vf must refute them.
+[[case]]
+scenario = "R1"
+test = "r1-video-read-refused.vft.toml"
+
+[[case]]
+scenario = "R2"
+test = "r2-video-rename-refused.vft.toml"
+
+# Last: it deletes the owner's video (crapi.sh uploads a new one before every exit gate).
+[[case]]
+scenario = "C7"
+test = "c7-video-delete-bfla.vft.toml"

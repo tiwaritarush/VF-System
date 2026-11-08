@@ -1,0 +1,105 @@
+# crAPI (github.com/OWASP/crAPI @ v1.1.6), the whole stack behind its own web gateway on :8888.
+# crAPI has no fixed twin: precision comes from refutation and the gates (README).
+# Users have no organizations, so each user is modeled as its own tenant: "another user" is an
+# other-tenant attacker, and the same-organization check stays meaningful.
+format = "vf.scope/1"
+
+[scope]
+id = "crapi"
+environment = "lab"
+program = "OWASP crAPI (github.com/OWASP/crAPI @ v1.1.6, images crapi/*:latest pinned by digest in crapi.sh), local"
+valid_from = "2026-01-01T00:00:00Z"
+valid_until = "2027-12-31T23:59:59Z"
+
+[scope.authorization]
+document = "lab/thirdparty/crapi/README.md"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+granted_by = "lab owner"
+
+[[scope.in]]
+url = "http://127.0.0.1:8888/"
+
+# The chatbot needs a model provider key and isn't part of this harness.
+[[scope.out]]
+url = "http://127.0.0.1:8888/chatbot/"
+note = "LLM chatbot: not run"
+
+# Account recovery and the OTP endpoints: the documented brute-force challenge (C3) is excluded by program
+# policy, and nothing in this harness needs them.
+[[scope.out]]
+url = "http://127.0.0.1:8888/identity/api/auth/forget-password"
+
+[[scope.out]]
+url = "http://127.0.0.1:8888/identity/api/auth/v2/check-otp"
+
+[[scope.out]]
+url = "http://127.0.0.1:8888/identity/api/auth/v3/check-otp"
+
+[[scope.out]]
+url = "http://127.0.0.1:8888/identity/api/auth/v4.0/user/login-with-token"
+
+[policy]
+allow_classes = ["C0", "C1", "C2"]
+# The mechanic's report receiver files a service request on a GET: the kernel treats it as a write.
+unsafe_get = ["http://127.0.0.1:8888/workshop/api/mechanic/receive_report"]
+
+[limits]
+requests_per_second = 20
+max_requests = 20000
+
+[roles]
+order = ["admin", "mechanic", "user"]
+
+[[principal]]
+name = "anonymous"
+tenant = "none"
+role = "anonymous"
+attacker_roles = ["anonymous"]
+auth = { kind = "none" }
+lineage = { created_by = "operator", authority = "anonymous" }
+
+[[principal]]
+name = "alice"
+tenant = "alice"
+role = "user"
+attacker_roles = ["other_tenant", "victim"]
+auth = { kind = "bearer", vault_ref = "vf://crapi/alice", login = "crapi" }
+lineage = { created_by = "self_signup", authority = "user" }
+attributes = { email = "vf-alice@crapi.test", phone = "5550000001" }
+
+[[principal]]
+name = "bob"
+tenant = "bob"
+role = "user"
+attacker_roles = ["other_tenant", "victim"]
+auth = { kind = "bearer", vault_ref = "vf://crapi/bob", login = "crapi" }
+lineage = { created_by = "self_signup", authority = "user" }
+attributes = { email = "vf-bob@crapi.test", phone = "5550000002" }
+
+[[account]]
+tenant = "alice"
+plan = "default"
+
+[[account]]
+tenant = "bob"
+plan = "default"
+
+[[door]]
+id = "api"
+resource = "api"
+kind = "rest"
+base = "http://127.0.0.1:8888"
+
+# Session Keeper: crAPI's own login. The vault holds each account's email and password (crapi.sh writes it).
+[[login]]
+id = "crapi"
+door = "api"
+method = "POST"
+path = "/identity/api/auth/login"
+json = { email = "{login.username}", password = "{login.password}" }
+token = "$.token"
+
+# crAPI documents no API behavior beyond its OpenAPI spec (openapi-spec/crapi-openapi-spec.json at the
+# pinned tag): reviewed, and it allows none of the behaviors the tests claim.
+[documentation]
+reviewed = ["crAPI openapi-spec/crapi-openapi-spec.json @ v1.1.6"]

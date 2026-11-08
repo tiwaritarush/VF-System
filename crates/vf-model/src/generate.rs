@@ -27,6 +27,27 @@ fn slug(s: &str) -> String {
     s.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect()
 }
 
+/// The DSL's longest test id.
+const MAX_ID: usize = 96;
+
+/// A test id within the DSL's limit: a long one (deep paths, literal values in them) keeps its first part and
+/// ends in a short hash of the whole, so two long ids stay distinct.
+fn fit_id(id: String) -> String {
+    use sha2::{Digest, Sha256};
+    if id.len() <= MAX_ID {
+        return id;
+    }
+    let hash = hex::encode(&Sha256::digest(id.as_bytes())[..4]);
+    let keep = id[..MAX_ID - hash.len() - 1].trim_end_matches(['.', '-']);
+    format!("{keep}.{hash}")
+}
+
+/// How a claim names the attacker: the `{attacker}` parameter, or, for an anonymous attacker (who has no
+/// parameter), in words.
+fn attacker_in_claim(attacker: &str) -> &'static str {
+    if attacker == "anonymous" { "An anonymous visitor" } else { "{attacker}" }
+}
+
 struct Builder<'a> {
     params: BTreeMap<String, Param>,
     principals: BTreeMap<String, String>,
@@ -163,7 +184,8 @@ pub fn generate(c: &Candidate, m: &Model, u: &UsageFile, scope: &ScopeFile) -> O
             let expect = || Some(Expect::CanaryPresent { canary: label.clone() });
             steps.push(b.step("owner-reads", StepRole::Baseline, &c.owner, &c.door, None, expect()));
             steps.push(b.step("attacker-reads", StepRole::Crossing, &c.attacker, &c.door, None, expect()));
-            steps.push(b.step("negative-reads", StepRole::NegativeControl, &c.negative, &c.door, None, expect()));
+            let negative_door = c.negative_door.as_ref().unwrap_or(&c.door);
+            steps.push(b.step("negative-reads", StepRole::NegativeControl, &c.negative, negative_door, None, expect()));
             for (n, d) in c.intent.iter().enumerate() {
                 steps.push(b.step(&format!("stricter-door-{n}"), StepRole::IntentDoor, &c.attacker, d, None, expect()));
             }
@@ -179,7 +201,8 @@ pub fn generate(c: &Candidate, m: &Model, u: &UsageFile, scope: &ScopeFile) -> O
             title = format!("Discovered: {} {field} readable through {}", o.resource, c.door.describe(scope));
             let hides: Vec<String> = c.intent.iter().map(|d| d.describe(scope)).collect();
             claim = format!(
-                "{{attacker}} reads {{owner}}'s {} {field} through {}, while {} doesn't show it to them",
+                "{} reads {{owner}}'s {} {field} through {}, while {} doesn't show it to them",
+                attacker_in_claim(&c.attacker),
                 o.resource,
                 b.path(&c.door.describe(scope)).replace(&format!("{{{ID}}}"), "{{id}}"),
                 hides.join(" and ").replace(&format!("{{{}}}", c.object), "{{id}}"),
@@ -205,7 +228,8 @@ pub fn generate(c: &Candidate, m: &Model, u: &UsageFile, scope: &ScopeFile) -> O
                 b.step("did-the-stricter-door-delete-it", StepRole::IntentDoor, &c.owner, &rd, None, gone());
             check.via = Some(b.door(&strict.door));
             steps.push(check);
-            steps.push(b.step("negative-deletes", StepRole::NegativeAttack, &c.negative, &c.door, None, None));
+            let negative_door = c.negative_door.as_ref().unwrap_or(&c.door);
+            steps.push(b.step("negative-deletes", StepRole::NegativeAttack, &c.negative, negative_door, None, None));
             steps.push(b.step("still-there", StepRole::NegativeControl, &c.owner, &rd, None, gone()));
             steps.push(b.step("attacker-deletes", StepRole::Attack, &c.attacker, &c.door, None, None));
             steps.push(b.step("gone", StepRole::Crossing, &c.owner, &rd, None, gone()));
@@ -214,7 +238,8 @@ pub fn generate(c: &Candidate, m: &Model, u: &UsageFile, scope: &ScopeFile) -> O
             claimed = format!("write:{}@{{owner}}", o.resource);
             title = format!("Discovered: {} deletable through {}", o.resource, c.door.describe(scope));
             claim = format!(
-                "{{attacker}} deletes {{owner}}'s {} through {}, which {} refuses them",
+                "{} deletes {{owner}}'s {} through {}, which {} refuses them",
+                attacker_in_claim(&c.attacker),
                 o.resource,
                 c.door.describe(scope).replace(&format!("{{{}}}", c.object), "{{id}}"),
                 strict.describe(scope).replace(&format!("{{{}}}", c.object), "{{id}}"),
@@ -240,13 +265,13 @@ pub fn generate(c: &Candidate, m: &Model, u: &UsageFile, scope: &ScopeFile) -> O
     };
     // The door and the static part of its path: /invoices/{inv_a} on api-v1 is `api-v1.invoices`.
     let at: Vec<String> = c.door.path.split('/').filter(|p| !p.is_empty() && !p.contains('{')).map(slug).collect();
-    let id = format!(
+    let id = fit_id(format!(
         "disc.{}.{kind}.{}.{}.{}",
         slug(&o.resource),
         slug(&c.door.door),
         at.join("-"),
         slug(&format!("{:?}", c.attacker_kind))
-    );
+    ));
     let test = TestFile {
         format: vf_core::dsl::FORMAT.into(),
         test: TestHeader {
@@ -276,7 +301,11 @@ pub fn generate(c: &Candidate, m: &Model, u: &UsageFile, scope: &ScopeFile) -> O
         |(door, who)| {
             let mut sb = Builder { params: BTreeMap::new(), principals: BTreeMap::new(), object: &c.object };
             sb.params.insert("owner".into(), Param { ty: ParamType::Principal, value: None });
-            sb.params.insert("attacker".into(), Param { ty: ParamType::Principal, value: None });
+            // An anonymous attacker is the built-in principal: there's no parameter to bind from the parent.
+            let anonymous = c.attacker == "anonymous";
+            if !anonymous {
+                sb.params.insert("attacker".into(), Param { ty: ParamType::Principal, value: None });
+            }
             sb.params.insert(ID.into(), Param { ty: ParamType::String, value: None });
             let door_ref = sb.door(&door.door);
             TestFile {
@@ -288,7 +317,10 @@ pub fn generate(c: &Candidate, m: &Model, u: &UsageFile, scope: &ScopeFile) -> O
                     oracle_class: oracle_class.into(),
                     vuln_type: vuln_type.into(),
                     claim: format!("the {} id is listed by {}", o.resource, door.describe(scope)),
-                    attacker: AttackerDecl { kind: c.attacker_kind, principal: "{attacker}".into() },
+                    attacker: AttackerDecl {
+                        kind: c.attacker_kind,
+                        principal: if anonymous { "anonymous".into() } else { "{attacker}".into() },
+                    },
                     victim: None,
                     asset: AssetDecl { resource: o.resource.clone(), owner: "{owner}".into() },
                     control: None,
@@ -300,7 +332,11 @@ pub fn generate(c: &Candidate, m: &Model, u: &UsageFile, scope: &ScopeFile) -> O
                 step: vec![Step {
                     id: "list".into(),
                     role: StepRole::Probe,
-                    as_principal: if who == "anonymous" { "anonymous".into() } else { "{attacker}".into() },
+                    as_principal: if who == "anonymous" || anonymous {
+                        "anonymous".into()
+                    } else {
+                        "{attacker}".into()
+                    },
                     door: door_ref,
                     method: door.method,
                     path: door.path.clone(),
@@ -330,4 +366,32 @@ pub fn generate(c: &Candidate, m: &Model, u: &UsageFile, scope: &ScopeFile) -> O
         },
     );
     Some((test, sub))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_ids_fit_the_dsl_and_stay_distinct() {
+        let short = "disc.invoice.read-note.api-v1.invoices.othertenant".to_string();
+        assert_eq!(fit_id(short.clone()), short);
+        let long = |vin: &str| {
+            format!(
+                "disc.mechanic-report.read-problem-details.api.workshop-api-merchant-service-requests-{vin}.anonymous"
+            )
+        };
+        let (a, b) = (fit_id(long("4b94xx8ba5fn5r4ye")), fit_id(long("ax17158452764p27v")));
+        for id in [&a, &b] {
+            assert!(id.len() <= MAX_ID, "{id}");
+            assert!(id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-'), "{id}");
+        }
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn an_anonymous_attacker_is_named_in_words() {
+        assert_eq!(attacker_in_claim("anonymous"), "An anonymous visitor");
+        assert_eq!(attacker_in_claim("B_member"), "{attacker}");
+    }
 }
