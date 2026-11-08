@@ -96,6 +96,7 @@ impl<'a> Builder<'a> {
             rotates: None,
             ok_if: None,
             via: None,
+            retry: 0,
         }
     }
 }
@@ -314,6 +315,7 @@ pub fn generate(c: &Candidate, m: &Model, u: &UsageFile, scope: &ScopeFile) -> O
                     rotates: None,
                     ok_if: None,
                     via: None,
+                    retry: 0,
                 }],
                 impact: None,
                 replay: Replay { clean_sessions: 1, attempts: 1, timing_window_required: false },

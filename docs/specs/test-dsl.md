@@ -82,6 +82,7 @@ Types: `principal`, `door`, `string`, `integer`. A `template` leaves `value` out
 | `rotates` | canary label | Only on `cleanup`: this step rotates that credential canary (§8) |
 | `ok_if` | `fired`, `not_fired` | Required on `cleanup_check`, nowhere else |
 | `via` | door | Only on `intent_door`: the door whose policy the step checks when it reads the result back through another (a delete tried through `/v2`, read back through `/v1`); the intent signal names it |
+| `retry` | 0–3 | Only on `cleanup` and `cleanup_check`: try again this many times if it doesn't succeed (cleanup must be idempotent); every attempt is ledgered |
 
 **Roles** say what a step's oracle means. The oracle always measures "was the protected data or action observed"; the role decides whether firing is good or bad.
 

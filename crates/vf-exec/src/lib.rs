@@ -607,30 +607,40 @@ impl<'a> Executor<'a> {
                 }
                 continue;
             }
-            let ok = match self.exchange(step, b, session, 0, cfg).await {
-                Ok(x) => {
-                    let mut ok = match &step.require {
-                        Some(req) => req.status.contains(&x.status),
-                        None => (200..300).contains(&x.status),
-                    };
-                    let mut entry = json!({"step": step.id, "status": x.status});
-                    // A cleanup check: its oracle has to come out the way `ok_if` says.
-                    if let (Some(expect), Some(ok_if)) = (&step.expect, step.ok_if) {
-                        let (fired, r) = self.judge(step, expect, &x, b, session, 0).await?;
-                        obs.ledger_refs.push(r);
-                        ok &= fired == (ok_if == FiredCondition::Fired);
-                        entry["check"] = json!({"fired": fired, "ok_if": ok_if});
+            let mut ok = false;
+            for attempt in 0..=step.retry {
+                ok = match self.exchange(step, b, session, 0, cfg).await {
+                    Ok(x) => {
+                        let mut ok = match &step.require {
+                            Some(req) => req.status.contains(&x.status),
+                            None => (200..300).contains(&x.status),
+                        };
+                        let mut entry = json!({"step": step.id, "status": x.status});
+                        // A cleanup check: its oracle has to come out the way `ok_if` says.
+                        if let (Some(expect), Some(ok_if)) = (&step.expect, step.ok_if) {
+                            let (fired, r) = self.judge(step, expect, &x, b, session, 0).await?;
+                            obs.ledger_refs.push(r);
+                            ok &= fired == (ok_if == FiredCondition::Fired);
+                            entry["check"] = json!({"fired": fired, "ok_if": ok_if});
+                        }
+                        entry["ok"] = json!(ok);
+                        entry["attempt"] = json!(attempt + 1);
+                        self.ledger.append(Kind::Cleanup, entry)?;
+                        ok
                     }
-                    entry["ok"] = json!(ok);
-                    self.ledger.append(Kind::Cleanup, entry)?;
-                    ok
+                    Err(Halt::Stop(reason)) => {
+                        self.ledger.append(
+                            Kind::Cleanup,
+                            json!({"step": step.id, "ok": false, "reason": reason, "attempt": attempt + 1}),
+                        )?;
+                        false
+                    }
+                    Err(fatal) => return Err(fatal),
+                };
+                if ok {
+                    break;
                 }
-                Err(Halt::Stop(reason)) => {
-                    self.ledger.append(Kind::Cleanup, json!({"step": step.id, "ok": false, "reason": reason}))?;
-                    false
-                }
-                Err(fatal) => return Err(fatal),
-            };
+            }
             obs.cleanup_ok &= ok;
             if let Some(c) = &step.rotates {
                 *obs.rotated.entry(c.clone()).or_insert(true) &= ok;

@@ -70,6 +70,8 @@ method = "GET"
 path = "/createdb"
 write = true
 require = { status = [200] }
+# VAmPI's /createdb fails (500) when two of its random book titles collide: try again.
+retry = 2
 
 [impact]
 level = "observed"

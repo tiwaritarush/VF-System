@@ -206,6 +206,11 @@ pub struct Step {
     /// On an intent_door step: the door whose policy it checks, when it reads the result back through
     /// another (e.g. a delete attempted through `/v2`, read back through `/v1`). Defaults to `door`.
     pub via: Option<String>,
+    /// On a cleanup or cleanup_check step: try again up to this many times (at most 3) if it doesn't
+    /// succeed. Cleanup has to be idempotent; a transient failure while putting the target back shouldn't
+    /// leave it unverified. Every attempt is ledgered.
+    #[serde(default)]
+    pub retry: u8,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -572,6 +577,12 @@ impl TestFile {
                 if !self.param_ref(v, ParamType::Door) {
                     is.push(at("via"), "must be a {door} parameter");
                 }
+            }
+            if s.retry > 0 && !matches!(s.role, StepRole::Cleanup | StepRole::CleanupCheck) {
+                is.push(at("retry"), "only cleanup and cleanup_check steps retry");
+            }
+            if s.retry > 3 {
+                is.push(at("retry"), "at most 3");
             }
             match (s.ok_if, s.role) {
                 (None, StepRole::CleanupCheck) => is.push(at("ok_if"), "a cleanup_check needs ok_if"),
