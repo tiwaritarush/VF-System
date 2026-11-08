@@ -10,6 +10,12 @@
 //! - context features are computed by the engine from the scope and the test, never by a model;
 //! - no model output is ever written here.
 
+pub mod bandit;
+pub mod promote;
+pub mod scorecard;
+pub mod technique;
+pub mod worker;
+
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;

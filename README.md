@@ -50,6 +50,8 @@ Credentials can live in the **OS keychain** (`vf vault put | import | check | rm
 
 **Intent comes from the app, not from a guess.** vf reads the app's UI as each principal. The actions, fields and objects it offers each one become an intent signal: the member's profile form has no `role` field, and only owners get a delete button. With no lab ground truth at all, the twin's intended traps come out as design questions and its real bugs as findings ([spec](docs/specs/intent.md)).
 
+**The Brain learns only from the verifier, and works with no model.** A verified test is distilled into a Technique Library template and bound to other apps from their Asset Graph. It's promoted only after verifying on two distinct apps with zero fixed-twin fires. A deliberately bad model's drafts are rejected or fail the gates, its budget collapses, and a challenger that follows it is rejected by champion/challenger ([spec](docs/specs/brain.md)).
+
 **On a third-party app too:** [VAmPI](lab/thirdparty/vampi/README.md), a vulnerable API someone else wrote, has a `vulnerable=1/0` switch, so it's a twin pair vf didn't design. Its vulnerable instance gives exactly its three documented bugs as findings (BOLA at AC:L, admin registration at PR:N, another user's password at VC:H/VI:H); its fixed instance gives 0.
 
 **Phase 2's exit checks hold on the twin lab:** a second party reproduces every finding with their own accounts (11/11, 0/11 on the fixed twin); an excluded type is never reported (T4); severity never exceeds evidence (impact must be exercised to count, sub-tests that didn't run only ever lower it); every report opens with claim, principal, caveat and decision.
@@ -69,7 +71,7 @@ crates/
   vf-exec     runs a DSL test: sessions, canaries, oracles, sub-tests, EvidenceSet, gates, ledger
   vf-cli      the `vf` binary: validate, gates, run, suite, discover, bus, campaign, vault, pcf, replay, report, kb, exposure, fabric, episodes, scope, ledger
   vf-bus      Traffic Bus: history (SQLite), HAR import with attribution, replay/strip_auth/mutate
-  vf-brain    episode log (what the Brain learns from)
+  vf-brain    the Brain: episode log, bandits, model scorecard, Technique Library, champion/challenger, workers
   vf-campaign durable job queue: campaigns survive restarts
   vf-pcf      Proof-Carrying Findings: signed bundles, open/verify, bind, replay
   vf-report   caveat-first Markdown reports from bundles, vf-authored VRT mapping
@@ -89,6 +91,7 @@ crates/
   vf-intent   Intent Mining: what the app's own UI offers each principal; declared statements from docs
 lab/
   twinlab     twin app: --variant vulnerable | fixed; vf-tests/ is the exit-gate suite
+  noteslab    a second, distinct lab app with its fixed twin (techniques must verify on two apps)
   fabric      vf-probe (a tool built here, to prove the sandbox) and the pinned tool catalog
   lab.sh      one-command lab, prepare (signed scopes + vault), exit-gate
 docs/         plan, flowcharts, specs, ADRs

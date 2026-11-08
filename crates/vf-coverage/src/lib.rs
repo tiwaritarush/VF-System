@@ -8,6 +8,7 @@ pub mod investigate;
 pub mod ledger;
 pub mod play;
 pub mod readiness;
+pub mod techniques;
 
 pub use ledger::{CoverageLedger, Entry, Tier};
 pub use play::{Boundary, Play, PlayState};

@@ -1318,6 +1318,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "noteslab"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "num-bigint"
 version = "0.4.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2442,9 +2451,13 @@ name = "vf-brain"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "hex",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror",
+ "toml",
+ "vf-core",
 ]
 
 [[package]]
@@ -2560,6 +2573,7 @@ dependencies = [
  "axum",
  "chrono",
  "hex",
+ "noteslab",
  "rusqlite",
  "serde",
  "serde_json",
@@ -2569,7 +2583,9 @@ dependencies = [
  "toml",
  "twinlab",
  "url",
+ "vf-brain",
  "vf-core",
+ "vf-exec",
  "vf-http",
  "vf-infra",
  "vf-ledger",
@@ -2578,6 +2594,7 @@ dependencies = [
  "vf-recon",
  "vf-session",
  "vf-supervisor",
+ "vf-verify",
 ]
 
 [[package]]

@@ -1,0 +1,16 @@
+[package]
+name = "noteslab"
+description = "A second, distinct lab app (PLAN §4.6 generated lab apps): a small notes service with one planted cross-tenant read and its fixed twin. Techniques have to verify here as well as on the twin lab before the Brain promotes them."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum.workspace = true
+tokio.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

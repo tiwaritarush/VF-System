@@ -104,6 +104,20 @@ The working checklist against [PLAN.md §8](PLAN.md). Every item is either **don
 | H2, H3, F3, F5 no longer need `lab_ground_truth` | done | ground truth updated; the exit gate passes (12 / 0) |
 | Response-field-level UI intent, JS-rendered UI, model-parsed docs | open | spec "Not yet" |
 
-## Phase 4b onward
+## Phase 4b: Brain v1 ([spec](specs/brain.md))
 
-Tracked here as each phase starts. Order: 4b (Brain v1), 4c (Method Engine), 5 (policy learning), 6 (workflow learning).
+| Item | State | Verified by |
+|---|---|---|
+| Contextual Thompson bandit with logged propensities and decay; deterministic app features | done | `vf-brain` unit tests |
+| Model scorecard and budget shares | done | unit test; `brain_v1.rs` |
+| Technique Library: promotion on ≥ 2 apps with 0 twin fires, retirement on a twin fire or drift; distillation and binding from the Asset Graph | done | unit test; `brain_v1.rs` |
+| Champion/challenger: twin FP hard constraint, held-out score, off-policy lower bound; versions and rollback | done | unit test; `brain_v1.rs` |
+| Typed worker jobs with no-model fallbacks, token budgets (≤ a quarter of the window) and checked, never repaired, outputs | done | unit test |
+| A second, distinct lab app: `lab/noteslab` (a planted cross-tenant read and its fixed twin) | done | `brain_v1.rs` |
+| **Exit: no-model mode finds the lab bugs** | done | the distilled H1 technique verifies on the twin lab and the notes lab with no model, fires on neither fixed twin, and is promoted |
+| **Exit: a deliberately bad model can't lower the promoted Brain's score** | done | its drafts are rejected or fail the gates, its share drops below 10%, and a challenger following it is rejected; the champion's score stays 2 |
+| Real model workers, Policy Learning priors, workflow alphabet choice | open | spec "Not yet" |
+
+## Phase 4c onward
+
+Tracked here as each phase starts. Order: 4c (Method Engine), 5 (policy learning), 6 (workflow learning).

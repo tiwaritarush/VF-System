@@ -1,0 +1,82 @@
+# Scope for the notes lab (lab/noteslab), a second, distinct lab app for technique promotion.
+format = "vf.scope/1"
+
+[scope]
+id = "noteslab"
+environment = "lab"
+program = "vf notes lab (local)"
+valid_from = "2026-01-01T00:00:00Z"
+valid_until = "2027-12-31T23:59:59Z"
+
+[scope.authorization]
+document = "lab/README.md"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+granted_by = "lab owner"
+
+[[scope.in]]
+url = "http://127.0.0.1:8090/"
+
+[policy]
+allow_classes = ["C0", "C1", "C2"]
+writes = "per_action_approval"
+rating_scale = ["cvss4"]
+
+[limits]
+requests_per_second = 50
+max_requests = 5000
+halt_on_error_rate = 0.5
+max_arming_hours = 8
+
+[roles]
+order = ["member"]
+
+[[principal]]
+name = "anonymous"
+tenant = "none"
+role = "anonymous"
+attacker_roles = ["anonymous"]
+auth = { kind = "none" }
+lineage = { created_by = "operator", authority = "anonymous" }
+
+[[principal]]
+name = "alice"
+tenant = "t1"
+role = "member"
+attacker_roles = ["victim"]
+auth = { kind = "bearer", vault_ref = "vf://noteslab/alice" }
+lineage = { created_by = "self_signup", authority = "member" }
+attributes = { username = "alice" }
+
+[[principal]]
+name = "bob"
+tenant = "t2"
+role = "member"
+attacker_roles = ["other_tenant"]
+auth = { kind = "bearer", vault_ref = "vf://noteslab/bob" }
+lineage = { created_by = "self_signup", authority = "member" }
+attributes = { username = "bob" }
+
+[[account]]
+tenant = "t1"
+plan = "free"
+features_source = "operator"
+
+[[account]]
+tenant = "t2"
+plan = "free"
+features_source = "operator"
+
+[[door]]
+id = "notes-v1"
+resource = "note"
+kind = "rest"
+base = "http://127.0.0.1:8090/api"
+
+[[door]]
+id = "notes-v2"
+resource = "note"
+kind = "rest"
+base = "http://127.0.0.1:8090/api/v2"
+
+[documentation]
+reviewed = ["http://127.0.0.1:8090/openapi.json"]

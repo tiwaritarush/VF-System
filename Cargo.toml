@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "lab/twinlab", "lab/fabric/vf-probe"]
+members = ["crates/*", "lab/twinlab", "lab/noteslab", "lab/fabric/vf-probe"]
 
 [workspace.package]
 version = "0.1.0"
@@ -36,6 +36,7 @@ vf-memory = { path = "crates/vf-memory" }
 vf-search = { path = "crates/vf-search" }
 vf-intent = { path = "crates/vf-intent" }
 twinlab = { path = "lab/twinlab" }
+noteslab = { path = "lab/noteslab" }
 
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0.140"

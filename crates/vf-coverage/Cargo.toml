@@ -28,6 +28,10 @@ tokio.workspace = true
 
 [dev-dependencies]
 twinlab.workspace = true
+noteslab.workspace = true
+vf-exec.workspace = true
+vf-brain.workspace = true
+vf-verify.workspace = true
 vf-infra.workspace = true
 axum.workspace = true
 toml.workspace = true
