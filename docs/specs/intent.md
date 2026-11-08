@@ -33,6 +33,14 @@ The executor records every request the attack and crossing steps send as the att
 
 Each judgment is ledgered with its reason.
 
+### Single-page apps
+
+A UI built in the browser (Angular, React) has no links or forms to parse, and decides it's signed in from what the page keeps (local storage, a cookie). A suite's `ui_spa_pages` are **rendered** in vf's browser as each principal with `browser_session` ([scope spec](scope-file.md)): the render starts at the proxy's bootstrap (`/__vf/browser-session` on the target's origin, answered by the proxy itself), which puts the principal's current session where the app's login would and navigates to the page. What the page then loads on its own, as that principal, is what its UI offers (`offered_by_requests`): each read is an action, and the ids in those reads are the objects it shows. The render is read-only (the proxy refuses writes), so this sees what a UI **loads**, not what its buttons would send.
+
+On Juice Shop the basket page loads `GET /rest/basket/6` for alice and `/7` for bob, so a test where bob reads basket 6 gets *not offered: the UI shows 6 to alice, never to bob* (View Basket now stands without lab ground truth). Product Tampering and Forged Review are actions behind buttons, so a page load says nothing about them; they still rest on lab ground truth.
+
+The UI the executor reads again after setup is **added** to what the UI offered before, never replacing it: more "offered" can only weaken a "not offered", never invent one.
+
 The twin's console (`/app/console`) is that UI. It's server-rendered per caller and **identical on both twins** (checked by `tests/differential.rs`), since the UI states intent and the fixes are in the API. Owners and admins get project deletion, notes, export, key levels and roles, role changes and secret rotation. Members get their projects, their events, invoices, scoped keys, account settings, public projects, and a profile form with `display_name` only.
 
 ## Declared policy

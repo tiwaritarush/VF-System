@@ -1042,6 +1042,46 @@ fn browser_ctx(
     Ok(vf_model::BrowserCtx { browser: b, proxy: state, addr, budget: std::time::Duration::from_secs(3) })
 }
 
+/// A suite's `ui_spa_pages`, rendered in vf's browser as every principal with a browser session: what each
+/// one's UI offers, from the reads its pages made on their own. `None` when the suite has no such pages. The
+/// browser's own ledger is `<ledger>.browser.jsonl`.
+fn spa_policy(
+    rt: &tokio::runtime::Runtime,
+    target: &Target,
+    scope: &vf_core::scope::ScopeFile,
+    dir: &Path,
+    ledger: &Path,
+) -> Result<Option<vf_intent::UiPolicy>, Fail> {
+    let pages = vf_exec::suite::spa_pages(dir).map_err(|e| Fail(e.to_string(), 2))?;
+    if pages.is_empty() {
+        return Ok(None);
+    }
+    let base = scope
+        .scope
+        .in_rules
+        .iter()
+        .find_map(|r| r.url.as_deref().and_then(|u| url::Url::parse(u).ok()))
+        .ok_or_else(|| Fail("ui_spa_pages need a url rule in the scope".into(), 2))?;
+    let out = ledger.with_extension("browser");
+    std::fs::create_dir_all(&out).map_err(|e| Fail(format!("{}: {e}", out.display()), 2))?;
+    let b = browser_ctx(rt, target, scope, &out)?;
+    let mut policy = vf_intent::UiPolicy::default();
+    for p in scope.principal.iter().filter(|p| p.browser_session) {
+        let mut offered = vf_intent::Offered::default();
+        for page in &pages {
+            let url = base.join(page).map_err(|e| Fail(format!("{page}: {e}"), 2))?;
+            let (_, tap) = rt
+                .block_on(vf_model::render_as(&b, scope, &p.name, url.as_str()))
+                .map_err(|e| Fail(format!("rendering {url} as {}: {e}", p.name), 2))?;
+            offered.merge(vf_intent::offered_by_requests(tap.iter().map(|(u, _, _)| u.as_str())));
+        }
+        eprintln!("ui: {} offered {} reads, {} objects", p.name, offered.actions.len(), offered.objects.len());
+        policy.by_principal.insert(p.name.clone(), offered);
+    }
+    // `pages` are server-rendered pages the executor reads again as plain HTML; rendered pages aren't.
+    Ok(Some(policy))
+}
+
 /// `--vault keychain` uses the OS keychain; anything else is a vault file.
 fn load_vault(p: &Path, env: vf_core::scope::Environment) -> Result<std::sync::Arc<dyn vf_http::Vault>, Fail> {
     if p.as_os_str() == "keychain" {
@@ -1439,6 +1479,7 @@ fn run(cli: Cli) -> Result<String, Fail> {
             let mut l = live(&target)?;
             let rt = runtime()?;
             let infra = rt.block_on(start_infra(l.kernel.scope()))?;
+            let spa = spa_policy(&rt, &target, l.kernel.scope(), &dir, &l.ledger_path)?;
             let results = rt
                 .block_on(async {
                     let mut exec = vf_exec::Executor::new(&mut l.kernel, &mut l.client, &mut l.ledger)
@@ -1446,7 +1487,17 @@ fn run(cli: Cli) -> Result<String, Fail> {
                     if let Some(i) = &infra {
                         exec = exec.with_infra(i);
                     }
-                    vf_exec::suite::run_suite(&mut exec, &dir, &gt, &twin, l.approver.as_mut(), l.key, &l.nonce).await
+                    vf_exec::suite::run_suite_with_ui(
+                        &mut exec,
+                        &dir,
+                        &gt,
+                        &twin,
+                        l.approver.as_mut(),
+                        l.key,
+                        &l.nonce,
+                        spa,
+                    )
+                    .await
                 })
                 .map_err(|e| Fail(e.to_string(), 1))?;
             let table = vf_exec::suite::render(&results);

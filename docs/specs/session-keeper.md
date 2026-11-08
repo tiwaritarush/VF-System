@@ -21,6 +21,10 @@ The Traffic Bus's `replay` uses the same login driver, so a replay as a login pr
 
 Validated on a third-party app: [VAmPI](../../lab/thirdparty/vampi/README.md)'s accounts log in through its own `POST /users/v1/login` (JWTs that last 5 minutes there), and its exit gate still gives exactly its three documented bugs, including V3, which changes `name2`'s password mid-test and restores it in cleanup as `name2`.
 
+## 2a. A session in vf's browser
+
+For a principal with `browser_session` whose recipe has `browser` ([scope spec](scope-file.md)), the Session Keeper also reads, from the login response, what the app's page would keep (local storage, session storage, cookies) and holds it in memory beside the session. Only vf's automated browser ever gets it, through the proxy's bootstrap page, into a profile deleted after the render; it's dropped with the session. The ledger records which keys were seeded (`browser_session` note), never their values.
+
 ## 3. What is recorded
 
 The ledger gets a `request` entry per login step (`role = "session"`, the recipe id, the hash of the **unfilled** body), a `response` entry with only the body's hash (the body holds the session), and `note` entries: `logged_in` (with the lifetime), `asked_a_person`, `rejected_by_app`. No password, second-factor code or session token is ever written. The twin-lab tests check this on every run.

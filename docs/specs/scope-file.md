@@ -125,6 +125,20 @@ mfa = { challenge = "$.mfa_challenge", path = "/login/mfa", json = { challenge =
 | `json` | Only `{login.username}` and `{login.password}`, filled from the vault when the request is sent; the kernel and the ledger see them unfilled |
 | `token` / `cookie` | Exactly one: the JSON path of a bearer token, or the `Set-Cookie` name of a session cookie |
 | `mfa` | Optional second factor: if the first response has `challenge`, a person supplies the code (`{login.code}`); vf never answers it |
+| `browser` | Optional, for single-page apps that keep the session in the page: `local_storage`, `session_storage` and `cookies`, each key → a JSON path into the login response (what the app's own login code would store). Used only for principals with `browser_session` |
+
+**`browser_session`** (optional on `[[principal]]`, default `false`): vf's automated browser may hold this principal's session while it renders a page, so a single-page app's UI shows what it offers that principal. It needs `auth.login` with a recipe that has `browser`. The session goes only into that render's throwaway browser profile (it's deleted afterwards), the proxy lets the page send no credential but that principal's own (and strips it, sending the kernel's), every request still goes through the kernel, and writes are refused. Use it for test accounts only, like every principal.
+
+```toml
+[[principal]]
+name = "alice"
+auth = { kind = "bearer", vault_ref = "vf://shop/alice", login = "shop" }
+browser_session = true
+
+[login.browser]                                  # on the [[login]] "shop" recipe
+local_storage = { token = "$.authentication.token" }
+session_storage = { bid = "$.authentication.bid" }
+```
 
 ### `[documentation]`
 

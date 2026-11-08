@@ -507,6 +507,7 @@ impl<'a> Executor<'a> {
                 if session == 0
                     && obs.ui_live.is_none()
                     && let Some(ui) = cfg.ui
+                    && !ui.pages.is_empty()
                 {
                     let pages: Vec<url::Url> = ui.pages.iter().filter_map(|p| url::Url::parse(p).ok()).collect();
                     let who: Vec<String> =
@@ -521,8 +522,13 @@ impl<'a> Executor<'a> {
                     )
                     .await
                     {
+                        // Added to what the UI offered before, never replacing it: a single-page app's offers
+                        // come from rendering, not from these pages, and more "offered" can only weaken a "not
+                        // offered" judgment, never invent one.
                         let mut merged = ui.clone();
-                        merged.by_principal.extend(live.by_principal);
+                        for (p, o) in live.by_principal {
+                            merged.by_principal.entry(p).or_default().merge(o);
+                        }
                         obs.ui_live = Some(merged);
                     }
                 }

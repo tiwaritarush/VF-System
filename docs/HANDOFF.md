@@ -287,8 +287,11 @@ Shop harnesses, measured; `lab/thirdparty/*/README.md`). What those runs showed 
    - ~~Id-level contradictions~~ **done** (record-level contradictions, discovery spec §3): crAPI's C1,
      C4 and C14 now come out of discovery with no hand-written test. Juice Shop's View Basket shows as a lead
      (no stricter door in the app). Keep the short-id rule: crAPI's order 6 and vehicle 6 collided once.
-   - **JS-rendered UI intent.** All three Juice Shop findings rest on lab ground truth for G8: its UI is an
-     Angular app and vf's intent miner reads server-rendered pages only.
+   - ~~JS-rendered UI intent~~ **done** with the owner's go-ahead (option A, 2026-11-09): principals marked
+     `browser_session` in the signed scope get their session in vf's throwaway browser profile (seeded by the
+     proxy's bootstrap page), and what a rendered page loads is what its UI offers. View Basket now stands on
+     Juice Shop's own UI. Next step there: **UI intent from interactions** (clicking a page's buttons in
+     read-only mode and recording what they would send), for Product Tampering and Forged Review.
    - **Cleanup paths.** crAPI's C7 (admin video delete) and Juice Shop's Admin Registration are observed but
      held because vf can't undo them: the DSL can't send a multipart body (re-upload a video), and Juice Shop
      can't delete a user. Treating a harness-level reset as verified cleanup would change G10: the owner's
@@ -350,8 +353,8 @@ Shop harnesses, measured; `lab/thirdparty/*/README.md`). What those runs showed 
 The first local session's prompt (rebuild the tools; crAPI and Juice Shop harnesses) is done. A next one:
 
 ```
-Read docs/HANDOFF.md (§3a for this machine), then docs/STATUS.md. Continue §9.1 with JS-rendered UI
-intent (Juice Shop's findings rest on lab ground truth), then crAPI recon. Prove each on the twin lab (no
+Read docs/HANDOFF.md (§3a for this machine), then docs/STATUS.md. Continue §9.1 with crAPI recon (its
+bundle joins service prefixes to relative paths), then UI intent from interactions. Prove each on the twin lab (no
 change to its results) and on crAPI and Juice Shop (lab/thirdparty/*); report what it finds and misses.
 Fix what breaks without loosening the gates. Commit and push to claude/loving-gates-66kwx2.
 ```

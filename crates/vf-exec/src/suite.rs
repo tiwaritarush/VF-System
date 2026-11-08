@@ -18,6 +18,12 @@ pub struct Suite {
     /// the app's UI-implied policy becomes an intent signal (Intent Mining).
     #[serde(default)]
     pub ui_pages: Vec<String>,
+    /// Single-page-app pages (paths on the scope's first `url` rule) to render in vf's browser as each
+    /// principal with a browser session: the reads each one's UI makes on its own become what that UI offers
+    /// (`vf_intent::offered_by_requests`). The caller renders them (it owns the browser) and passes the policy
+    /// to [`run_suite_with_ui`].
+    #[serde(default)]
+    pub ui_spa_pages: Vec<String>,
     pub case: Vec<Case>,
 }
 
@@ -187,6 +193,30 @@ pub async fn run_suite(
     campaign_key: [u8; 32],
     run_prefix: &str,
 ) -> Result<Vec<CaseResult>, ExecError> {
+    run_suite_with_ui(exec, dir, gt, twin, approver, campaign_key, run_prefix, None).await
+}
+
+/// The suite's `ui_spa_pages`, if it has any.
+pub fn spa_pages(dir: &Path) -> Result<Vec<String>, ExecError> {
+    let text = std::fs::read_to_string(dir.join("suite.toml"))
+        .map_err(|e| ExecError::Config(format!("{}: {e}", dir.join("suite.toml").display())))?;
+    let suite: Suite = toml::from_str(&text).map_err(|e| ExecError::Config(e.to_string()))?;
+    Ok(suite.ui_spa_pages)
+}
+
+/// As [`run_suite`], with what single-page-app UIs offered each principal (from `ui_spa_pages`, rendered by
+/// the caller) added to the UI policy.
+#[allow(clippy::too_many_arguments)]
+pub async fn run_suite_with_ui(
+    exec: &mut Executor<'_>,
+    dir: &Path,
+    gt: &GroundTruth,
+    twin: &str,
+    approver: &mut dyn Approver,
+    campaign_key: [u8; 32],
+    run_prefix: &str,
+    spa: Option<vf_intent::UiPolicy>,
+) -> Result<Vec<CaseResult>, ExecError> {
     let read = |f: &str| {
         std::fs::read_to_string(dir.join(f)).map_err(|e| ExecError::Config(format!("{}: {e}", dir.join(f).display())))
     };
@@ -209,6 +239,16 @@ pub async fn run_suite(
             .await
             .map_err(|e| ExecError::Config(format!("intent mining: {e}")))?;
         Some(policy)
+    };
+    let ui = match (ui, spa) {
+        (Some(mut u), Some(s)) => {
+            u.pages.extend(s.pages);
+            for (p, o) in s.by_principal {
+                u.by_principal.entry(p).or_default().merge(o);
+            }
+            Some(u)
+        }
+        (u, s) => u.or(s),
     };
     let load = |f: &str| -> Result<TestFile, ExecError> {
         TestFile::load_toml(&read(f)?).map_err(|e| ExecError::Config(format!("{f}: {e}")))

@@ -319,6 +319,9 @@ pub struct Client {
     halted: bool,
     /// Session Keeper: principal → the session credential its login returned, and when it lapses.
     sessions: BTreeMap<String, (Credential, Option<Instant>)>,
+    /// Session Keeper, for principals with `browser_session`: what the app's page keeps of that session,
+    /// `(where, key, value)`. Only ever handed to vf's own automated browser; never ledgered.
+    browser: BTreeMap<String, Vec<(String, String, String)>>,
 }
 
 impl Client {
@@ -356,6 +359,7 @@ impl Client {
             recent_5xx: VecDeque::new(),
             halted: false,
             sessions: BTreeMap::new(),
+            browser: BTreeMap::new(),
         })
     }
 
@@ -379,11 +383,27 @@ impl Client {
     /// Forget a principal's session (it expired, or the app rejected it).
     pub fn drop_session(&mut self, principal: &str) {
         self.sessions.remove(principal);
+        self.browser.remove(principal);
     }
 
     /// Forget every session: each clean session logs in afresh.
     pub fn drop_sessions(&mut self) {
         self.sessions.clear();
+        self.browser.clear();
+    }
+
+    /// Keep what the app's page holds of `principal`'s session (Session Keeper, `browser_session` only).
+    pub fn set_browser_session(&mut self, principal: &str, entries: Vec<(String, String, String)>) {
+        self.browser.insert(principal.to_string(), entries);
+    }
+
+    /// What vf's automated browser may hold for `principal` while it renders: `(where, key, value)`. Only for
+    /// a live session.
+    pub fn browser_session(&self, principal: &str) -> Option<&[(String, String, String)]> {
+        if self.needs_login(principal) {
+            return None;
+        }
+        self.browser.get(principal).map(Vec::as_slice)
     }
 
     /// Can a request go out as `principal` right now (a vault credential, or a live session)?

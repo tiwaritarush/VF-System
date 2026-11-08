@@ -117,6 +117,38 @@ pub fn parse(html: &str) -> Offered {
     o
 }
 
+/// What a single-page app's UI offers a principal: the reads its pages made on their own as that principal
+/// (an automated render is read-only, so these are GETs), with the objects they named. A UI that loads alice's
+/// basket as `GET /rest/basket/6` and bob's as `/7` shows 6 to alice and never to bob.
+pub fn offered_by_requests<'a>(urls: impl IntoIterator<Item = &'a str>) -> Offered {
+    let mut o = Offered::default();
+    for u in urls {
+        let Ok(u) = Url::parse(u) else { continue };
+        let fields: BTreeSet<String> = u.query_pairs().map(|(k, _)| k.into_owned()).collect();
+        o.actions.entry(action("GET", u.path())).or_default().extend(fields);
+        let values = u.query_pairs().map(|(_, v)| v.into_owned()).collect::<Vec<_>>();
+        for seg in u.path().split('/').map(str::to_string).chain(values) {
+            if is_value(&seg) {
+                o.objects.insert(seg);
+            }
+        }
+    }
+    o
+}
+
+impl Offered {
+    /// Add what another page offered.
+    pub fn merge(&mut self, other: Offered) {
+        for (k, f) in other.actions {
+            self.actions.entry(k).or_default().extend(f);
+        }
+        self.objects.extend(other.objects);
+        for (k, objs) in other.on {
+            self.on.entry(k).or_default().extend(objs);
+        }
+    }
+}
+
 /// The UI-implied policy: what each principal's UI offers.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct UiPolicy {
@@ -256,14 +288,7 @@ pub async fn mine_principals<A: Approver + ?Sized>(
                 .append(Kind::Response, serde_json::json!({"source": "intent", "status": x.status, "sha256": hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&x.bytes))}))
                 .map_err(|e| e.to_string())?;
             if x.status == 200 {
-                let o = parse(&x.body);
-                for (k, f) in o.actions {
-                    offered.actions.entry(k).or_default().extend(f);
-                }
-                offered.objects.extend(o.objects);
-                for (k, objs) in o.on {
-                    offered.on.entry(k).or_default().extend(objs);
-                }
+                offered.merge(parse(&x.body));
             }
         }
         policy.by_principal.insert(p.name.clone(), offered);
@@ -300,6 +325,29 @@ pub fn statements(text: &str) -> Vec<Statement> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rendered_spa_offers_what_it_loaded_and_the_judge_uses_it() {
+        let alice = offered_by_requests([
+            "http://127.0.0.1:3000/main.js",
+            "http://127.0.0.1:3000/rest/basket/6",
+            "http://127.0.0.1:3000/rest/user/whoami?fields=email",
+        ]);
+        let bob = offered_by_requests(["http://127.0.0.1:3000/rest/basket/7"]);
+        assert!(alice.objects.contains("6") && !alice.objects.contains("7"));
+        assert!(alice.actions.contains_key("GET /rest/basket/{}"));
+        assert_eq!(alice.actions["GET /rest/user/whoami"], BTreeSet::from(["fields".to_string()]));
+        let ui = UiPolicy {
+            pages: vec![],
+            by_principal: BTreeMap::from([("alice".to_string(), alice), ("bob".to_string(), bob)]),
+        };
+        let j = ui.judge("bob", Some("alice"), "GET", "/rest/basket/6", &BTreeSet::new()).unwrap();
+        assert!(!j.offered, "{}", j.why);
+        assert!(j.why.contains("6") && j.why.contains("alice"), "{}", j.why);
+        // bob's own basket: his UI loads it.
+        let j = ui.judge("bob", Some("alice"), "GET", "/rest/basket/7", &BTreeSet::new()).unwrap();
+        assert!(j.offered, "{}", j.why);
+    }
 
     const MEMBER: &str = r#"<a href="/api/v2/invoices/7">Invoice 7</a><a href="/api/v1/projects/prj_a1">P1</a>
         <a href="/api/v1/projects/prj_b_public">Public</a><a href="/api/v1/account/settings">Settings</a>

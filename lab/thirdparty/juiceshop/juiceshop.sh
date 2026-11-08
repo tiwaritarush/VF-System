@@ -14,6 +14,12 @@ DATA="$ROOT/lab/.data/juiceshop-harness"
 VF="$ROOT/target/release/vf"
 B="http://127.0.0.1:3000"
 mkdir -p "$DATA"
+# The suite renders Juice Shop's single-page UI in vf's browser: Playwright's headless shell, if VF_CHROME
+# isn't set (npx -y playwright@1.63.0 install chromium-headless-shell).
+if [[ -z ${VF_CHROME:-} ]]; then
+  VF_CHROME="$(ls -d "$HOME"/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell 2>/dev/null | tail -1 || true)"
+  export VF_CHROME
+fi
 
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
 py() { (cd "$DATA" && python3 -I -c "$1"); }   # reads Juice Shop's answers as data, from an isolated directory

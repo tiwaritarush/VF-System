@@ -275,6 +275,11 @@ pub struct Principal {
     /// Non-secret identifiers only; credentials belong in the vault.
     #[serde(default)]
     pub attributes: BTreeMap<String, String>,
+    /// vf's automated browser may hold this principal's session while it renders a page (a single-page app
+    /// that keeps its session in the page). Only with a Session Keeper login whose recipe has `browser`; the
+    /// session lives only in that render's throwaway profile, and every request still goes through the kernel.
+    #[serde(default)]
+    pub browser_session: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -317,6 +322,31 @@ pub struct LoginRecipe {
     pub expires_in: Option<String>,
     /// A second factor. vf never answers it itself: the code comes from a person.
     pub mfa: Option<MfaStep>,
+    /// Where a single-page app keeps the session in the page, for principals with `browser_session`: storage
+    /// key → JSON path into the login response.
+    pub browser: Option<BrowserSession>,
+}
+
+/// How a single-page app holds its session in the browser: what its own login code would store.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserSession {
+    #[serde(default)]
+    pub local_storage: BTreeMap<String, String>,
+    #[serde(default)]
+    pub session_storage: BTreeMap<String, String>,
+    #[serde(default)]
+    pub cookies: BTreeMap<String, String>,
+}
+
+impl BrowserSession {
+    /// `(where, key, JSON path)` for every entry: where is `local_storage`, `session_storage` or `cookies`.
+    pub fn entries(&self) -> impl Iterator<Item = (&'static str, &String, &String)> {
+        let local = self.local_storage.iter().map(|(k, v)| ("local_storage", k, v));
+        let session = self.session_storage.iter().map(|(k, v)| ("session_storage", k, v));
+        let cookies = self.cookies.iter().map(|(k, v)| ("cookies", k, v));
+        local.chain(session).chain(cookies)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -779,6 +809,27 @@ impl ScopeFile {
             if l.token.is_some() == l.cookie.is_some() {
                 is.push(at("token"), "give exactly one of token (bearer sessions) or cookie (cookie sessions)");
             }
+            if let Some(b) = &l.browser {
+                for (place, key, path) in b.entries() {
+                    let ok_key =
+                        !key.is_empty() && key.bytes().all(|c| c.is_ascii_alphanumeric() || b"_-.".contains(&c));
+                    if !ok_key {
+                        is.push(at(&format!("browser.{place}")), format!("key \"{key}\": letters, digits, _ - . only"));
+                    }
+                    if crate::jsonpath::parse(path).is_none() {
+                        is.push(at(&format!("browser.{place}.{key}")), "outside the allowed JSON path subset");
+                    }
+                }
+            }
+        }
+        for (n, p) in self.principal.iter().enumerate().filter(|(_, p)| p.browser_session) {
+            let has = p.auth.login.as_deref().and_then(|id| self.login_recipe(id)).is_some_and(|l| l.browser.is_some());
+            if !has {
+                is.push(
+                    format!("principal[{n}].browser_session"),
+                    "needs a Session Keeper login (auth.login) whose recipe says where the page keeps the session (browser)",
+                );
+            }
         }
         for (n, p) in self.principal.iter().enumerate() {
             let Some(id) = &p.auth.login else { continue };
@@ -993,6 +1044,41 @@ mod tests {
 
     fn example() -> ScopeFile {
         ScopeFile::load(EXAMPLE).unwrap_or_else(|e| panic!("example scope must validate:\n{e}"))
+    }
+
+    /// The example scope with B_member logging in through a recipe that says where a single-page app keeps
+    /// the session, and allowed a browser session.
+    fn browser_scope(allow: bool, recipe_browser: bool) -> String {
+        let mut s = EXAMPLE
+            .replacen(
+                "vault_ref = \"vf://twinlab-vuln/B_member\"",
+                "vault_ref = \"vf://twinlab-vuln/B_member\", login = \"password\"",
+                1,
+            )
+            .replacen(
+                "attributes = { username = \"B_member\" }",
+                &format!("attributes = {{ username = \"B_member\" }}\nbrowser_session = {allow}"),
+                1,
+            );
+        s.push_str(
+            "\n[[login]]\nid = \"password\"\ndoor = \"invoices-v1\"\nmethod = \"POST\"\npath = \"/login\"\njson = { username = \"{login.username}\", password = \"{login.password}\" }\ntoken = \"$.token\"\n",
+        );
+        if recipe_browser {
+            s.push_str("\n[login.browser]\nlocal_storage = { token = \"$.token\" }\nsession_storage = { bid = \"$.basket.id\" }\n");
+        }
+        s
+    }
+
+    #[test]
+    fn a_browser_session_needs_a_login_recipe_that_says_where_the_page_keeps_it() {
+        assert!(ScopeFile::load(&browser_scope(true, true)).is_ok());
+        assert!(ScopeFile::load(&browser_scope(false, true)).is_ok(), "the recipe alone grants nothing");
+        let e = ScopeFile::load(&browser_scope(true, false)).unwrap_err().to_string();
+        assert!(e.contains("browser_session"), "{e}");
+        let bad = browser_scope(true, true).replace("bid = \"$.basket.id\"", "bid = \"$..id\"");
+        assert!(ScopeFile::load(&bad).unwrap_err().to_string().contains("JSON path"));
+        let bad = browser_scope(true, true).replace("bid = ", "\"b id\" = ");
+        assert!(ScopeFile::load(&bad).unwrap_err().to_string().contains("letters, digits"));
     }
 
     fn url(s: &str) -> Url {

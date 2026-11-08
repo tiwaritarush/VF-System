@@ -8,7 +8,9 @@ kind = "third_party"
 title = "View Basket: GET /rest/basket/{id} returns another customer's basket"
 intended = false
 # Basket ids are small and sequential, but nothing lists them: vf doesn't show the attacker learning one.
-vulnerable = { outcome = "finding", claim_type = "access_violation", caveats = ["id_source_not_demonstrated", "lab_ground_truth"], cvss = { AC = "H", PR = "L" } }
+# Intent comes from the app: Juice Shop's own UI, rendered as each customer, loads alice's basket 6 for her and
+# never for bob (suite.toml ui_spa_pages), so no lab_ground_truth caveat.
+vulnerable = { outcome = "finding", claim_type = "access_violation", caveats = ["id_source_not_demonstrated"], cvss = { AC = "H", PR = "L" } }
 
 [[scenario]]
 id = "J2"

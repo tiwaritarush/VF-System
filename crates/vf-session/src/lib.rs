@@ -101,7 +101,9 @@ pub async fn ensure<A: Approver + ?Sized>(
     let fail = |why: String| Failure::Login { principal: principal.to_string(), why };
     let mut sent = 1;
     let x = send(kernel, client, ledger, &scope, principal, false, &[]).await.map_err(fail)?;
-    let mut outcome = read(&r, kind, &x?, false);
+    let x = x?;
+    let mut outcome = read(&r, kind, &x, false);
+    let mut last = x.body;
     if let Outcome::NeedsSecondFactor { challenge } = &outcome {
         ledger.append(
             Kind::Note,
@@ -114,11 +116,18 @@ pub async fn ensure<A: Approver + ?Sized>(
         let extra = [("login.challenge", challenge.as_str()), ("login.code", code.trim())];
         sent += 1;
         let x = send(kernel, client, ledger, &scope, principal, true, &extra).await.map_err(fail)?;
-        outcome = read(&r, kind, &x?, true);
+        let x = x?;
+        outcome = read(&r, kind, &x, true);
+        last = x.body;
     }
     match outcome {
         Outcome::Session { credential, lifetime } => {
             client.set_session(principal, credential, lifetime);
+            if scope.principal(principal).is_some_and(|p| p.browser_session)
+                && let Some(b) = &r.browser
+            {
+                client.set_browser_session(principal, browser_entries(b, &last));
+            }
             ledger.append(
                 Kind::Note,
                 json!({"event": "session", "principal": principal, "action": "logged_in",
@@ -166,6 +175,22 @@ async fn send(
     Ok(Ok(x))
 }
 
+/// What the app's page keeps of a session, read from the login response: `(where, key, value)`. A value the
+/// response doesn't have is left out (the page then behaves as the app's own login would have left it).
+pub fn browser_entries(b: &vf_core::scope::BrowserSession, login_body: &str) -> Vec<(String, String, String)> {
+    let body: Value = serde_json::from_str(login_body).unwrap_or(Value::Null);
+    b.entries()
+        .filter_map(|(place, key, path)| {
+            let v = match at(&body, path)? {
+                Value::String(s) => s.clone(),
+                Value::Null => return None,
+                other => other.to_string(),
+            };
+            Some((place.to_string(), key.clone(), v))
+        })
+        .collect()
+}
+
 fn at<'a>(v: &'a Value, path: &str) -> Option<&'a Value> {
     jsonpath::get(v, &jsonpath::parse(path)?)
 }
@@ -208,6 +233,23 @@ pub fn read(r: &LoginRecipe, kind: AuthKind, x: &Exchange, after_second_factor: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browser_entries_come_from_the_login_response() {
+        let mut b = vf_core::scope::BrowserSession::default();
+        b.local_storage.insert("token".into(), "$.authentication.token".into());
+        b.session_storage.insert("bid".into(), "$.authentication.bid".into());
+        b.cookies.insert("missing".into(), "$.nowhere".into());
+        let got = browser_entries(&b, r#"{"authentication":{"token":"eyJ.a.b","bid":6}}"#);
+        assert_eq!(
+            got,
+            [
+                ("local_storage".to_string(), "token".to_string(), "eyJ.a.b".to_string()),
+                ("session_storage".to_string(), "bid".to_string(), "6".to_string()),
+            ]
+        );
+        assert!(browser_entries(&b, "not json").is_empty());
+    }
 
     const SCOPE: &str = include_str!("../../../docs/specs/examples/scope.lab.toml");
     const LOGIN: &str = r#"

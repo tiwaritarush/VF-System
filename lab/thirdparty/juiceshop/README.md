@@ -25,7 +25,7 @@ The image is the one `lab/compose.yaml` builds from the pinned v20.3.0 commit (`
 | J4 | Admin Registration (`registerAdminChallenge`) | **lead** (G10) | `j4-admin-registration`: reproduces in both clean sessions (a plain registration isn't admin; one with `"role": "admin"` is), but Juice Shop can't delete a user, so vf can't clean up |
 | R1 | control: another customer's saved address | **refuted** | `r1-address-read-refused` |
 
-All three findings rest on **lab ground truth** for intent (caveat `lab_ground_truth`). With ground truth's `intended` removed, all four become design questions: Juice Shop has no stricter door for these objects, and its UI is a JavaScript application, which vf's intent miner doesn't read yet (PLAN: JS-rendered UI intent is open).
+**Intent from Juice Shop's own UI.** Juice Shop's UI is an Angular single-page app. The suite renders its basket page in vf's browser as each customer (`ui_spa_pages`; the customers have `browser_session` in the scope, and the login recipe says the app keeps its token in local storage and a cookie and the basket id in session storage). alice's page loads `GET /rest/basket/6`, bob's `/7`, so for J1 the UI says *not offered: the UI shows 6 to alice, never to bob*. **J1 stands without lab ground truth** (no `lab_ground_truth` caveat). J2 and J3 are actions behind buttons (edit a product, edit a review), which a page load doesn't show, so they still rest on lab ground truth; with ground truth's `intended` removed they're design questions, and so is J4.
 
 ### All 116 documented challenges
 

@@ -61,6 +61,9 @@ attacker_roles = ["other_tenant", "victim"]
 auth = { kind = "bearer", vault_ref = "vf://juiceshop/alice", login = "juiceshop" }
 lineage = { created_by = "self_signup", authority = "customer" }
 attributes = { email = "vf-alice@juice.test", user_id = "@ALICE_USER_ID@", basket_id = "@ALICE_BASKET_ID@" }
+# Juice Shop's UI is a single-page app that keeps the session in the page: vf's browser may hold alice's
+# (test-account) session while it renders, so her UI can say what it offers her.
+browser_session = true
 
 [[principal]]
 name = "bob"
@@ -70,6 +73,7 @@ attacker_roles = ["other_tenant", "victim"]
 auth = { kind = "bearer", vault_ref = "vf://juiceshop/bob", login = "juiceshop" }
 lineage = { created_by = "self_signup", authority = "customer" }
 attributes = { email = "vf-bob@juice.test", user_id = "@BOB_USER_ID@", basket_id = "@BOB_BASKET_ID@" }
+browser_session = true
 
 # The shop's operator: Juice Shop's own seeded administrator (its published lab credentials).
 [[principal]]
@@ -107,6 +111,13 @@ method = "POST"
 path = "/rest/user/login"
 json = { email = "{login.username}", password = "{login.password}" }
 token = "$.authentication.token"
+
+# What Juice Shop's own login code keeps in the page (frontend login component): the token in local storage
+# and a cookie, the basket id in session storage. For principals with browser_session only.
+[login.browser]
+local_storage = { token = "$.authentication.token" }
+session_storage = { bid = "$.authentication.bid" }
+cookies = { token = "$.authentication.token" }
 
 # Juice Shop's API documentation is its swagger.yml (the B2B order API only): reviewed, and it allows none
 # of the behaviors the tests claim.

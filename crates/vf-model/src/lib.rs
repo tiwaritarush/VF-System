@@ -158,7 +158,31 @@ pub struct Model {
 }
 
 /// `(url, response headers, response body)` of each request a page made.
-type Tapped = Vec<vf_bus::proxy::Tapped>;
+pub type Tapped = Vec<vf_bus::proxy::Tapped>;
+
+/// Render `url` in the browser as `principal`, through vf's proxy: the rendered DOM, and every response the
+/// page requested on the way. A principal with a browser session starts at the proxy's bootstrap, which seeds
+/// its session where the app keeps it ([`vf_bus::proxy::render_url`]).
+pub async fn render_as(
+    b: &BrowserCtx,
+    scope: &ScopeFile,
+    principal: &str,
+    url: &str,
+) -> Result<(String, Tapped), String> {
+    {
+        let mut st = b.proxy.lock().await;
+        st.as_principal = Some(principal.to_string());
+        st.tap.clear();
+    }
+    let start = vf_bus::proxy::render_url(scope, principal, url);
+    let dom = b.browser.render(b.addr, &start, b.budget).await.map_err(|e| format!("browser: {e}"));
+    let tap = {
+        let mut st = b.proxy.lock().await;
+        st.as_principal = None;
+        std::mem::take(&mut st.tap)
+    };
+    Ok((dom?, tap))
+}
 
 pub struct Discovery<'a> {
     pub kernel: &'a mut Kernel,
@@ -210,19 +234,7 @@ impl<'a> Discovery<'a> {
         let Some(b) = &self.browser else { return Ok((String::new(), Vec::new())) };
         let Some(d) = self.scope.door(door) else { return stop(format!("door {door} isn't in the scope")) };
         let url = format!("{}{path}", d.base.trim_end_matches('/'));
-        {
-            let mut st = b.proxy.lock().await;
-            st.as_principal = Some(principal.to_string());
-            st.tap.clear();
-        }
-        let dom =
-            b.browser.render(b.addr, &url, b.budget).await.map_err(|e| DiscoverError::Stop(format!("browser: {e}")));
-        let tap = {
-            let mut st = b.proxy.lock().await;
-            st.as_principal = None;
-            std::mem::take(&mut st.tap)
-        };
-        let dom = dom?;
+        let (dom, tap) = render_as(b, &self.scope, principal, &url).await.map_err(DiscoverError::Stop)?;
         self.ledger.append(
             Kind::Note,
             json!({"source": "discover", "event": "rendered", "page": url, "as": principal,

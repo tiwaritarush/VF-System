@@ -1,5 +1,9 @@
 format = "vf.lab-suite/1"
 
+# Juice Shop's UI is a single-page app: vf renders these pages as each customer, with that customer's session
+# in its throwaway browser profile, and what each one's UI loads on its own is what it offers them.
+ui_spa_pages = ["/#/basket"]
+
 [[case]]
 scenario = "J1"
 test = "j1-view-basket.vft.toml"
