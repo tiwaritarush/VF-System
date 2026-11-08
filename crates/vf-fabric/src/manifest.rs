@@ -221,9 +221,10 @@ impl Manifest {
             return Err(format!("parser.format must be one of {PARSERS:?}"));
         }
         if let Some(f) = &self.parser.file {
+            // One name directly in /out: no subdirectory the tool could replace with a link.
             let rest = f.strip_prefix("/out/").unwrap_or_default();
-            if rest.is_empty() || rest.split('/').any(|c| c.is_empty() || c == "." || c == "..") {
-                return Err("parser.file must be a file under /out/".into());
+            if rest.is_empty() || rest.contains('/') || rest == "." || rest == ".." {
+                return Err("parser.file must be a file directly in /out/".into());
             }
         }
         for (k, v) in &t.env {

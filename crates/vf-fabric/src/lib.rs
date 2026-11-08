@@ -117,6 +117,29 @@ pub fn build_command(m: &Manifest) -> Result<Vec<String>, String> {
     Ok(argv)
 }
 
+/// The most of a tool's report vf reads.
+pub const MAX_REPORT: u64 = 64 * 1024 * 1024;
+
+/// Read a report the tool left in `/out`. The tool controls that directory, so the file is opened only if
+/// it's a plain regular file there: not a symlink (which would point vf at a file on the host), one link,
+/// the same inode as checked before opening, at most [`MAX_REPORT`] bytes. Anything else is ignored.
+pub fn read_report(path: &std::path::Path) -> Option<Vec<u8>> {
+    use std::io::Read;
+    use std::os::unix::fs::MetadataExt;
+    let before = std::fs::symlink_metadata(path).ok()?;
+    if !before.file_type().is_file() || before.nlink() != 1 || before.len() > MAX_REPORT {
+        return None;
+    }
+    let file = std::fs::File::open(path).ok()?;
+    let opened = file.metadata().ok()?;
+    if (opened.dev(), opened.ino()) != (before.dev(), before.ino()) || !opened.is_file() || opened.nlink() != 1 {
+        return None;
+    }
+    let mut buf = Vec::new();
+    file.take(MAX_REPORT).read_to_end(&mut buf).ok()?;
+    Some(buf)
+}
+
 fn run_id() -> String {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
     let seed = format!("{}-{}-{:?}", now.as_nanos(), std::process::id(), std::thread::current().id());
@@ -213,16 +236,7 @@ pub async fn run(
     };
 
     let report = match (&m.parser.file, &out_dir) {
-        (Some(f), Some(d)) => {
-            let path = d.join(f.trim_start_matches("/out/"));
-            // Capped: it's target-derived data, and the tool wrote it, not vf.
-            let mut buf = Vec::new();
-            if let Ok(file) = std::fs::File::open(&path) {
-                use std::io::Read;
-                let _ = file.take(64 * 1024 * 1024).read_to_end(&mut buf);
-            }
-            buf
-        }
+        (Some(f), Some(d)) => read_report(&d.join(f.trim_start_matches("/out/"))).unwrap_or_default(),
         _ => out.stdout.clone(),
     };
     if let Some(d) = &out_dir {
@@ -269,4 +283,27 @@ pub async fn run(
         blocked,
         refused,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_report_that_is_a_symlink_or_hard_link_is_not_read() {
+        let d = std::env::temp_dir().join(format!("vf-fabric-report-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let secret = d.join("host-secret");
+        std::fs::write(&secret, "do not read").unwrap();
+        std::fs::write(d.join("ok.json"), "[]").unwrap();
+        assert_eq!(read_report(&d.join("ok.json")).as_deref(), Some(&b"[]"[..]));
+        std::os::unix::fs::symlink(&secret, d.join("link.json")).unwrap();
+        assert!(read_report(&d.join("link.json")).is_none(), "a symlink is never followed");
+        std::fs::hard_link(&secret, d.join("hard.json")).unwrap();
+        assert!(read_report(&d.join("hard.json")).is_none(), "a second name for a file is refused");
+        std::fs::create_dir(d.join("dir.json")).unwrap();
+        assert!(read_report(&d.join("dir.json")).is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
