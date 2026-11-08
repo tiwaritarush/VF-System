@@ -71,9 +71,9 @@ This prints the `docker build` command (recipe, pinned repository and commit, bu
 
 | State | Tools |
 |---|---|
-| Built from their pinned commits | httpx, katana, subfinder, gau, gitleaks, trufflehog, nuclei, trivy, osv-scanner, feroxbuster |
-| Run in the sandbox against the twin lab (`crates/vf-fabric/tests/real_tools.rs`, `VF_FABRIC_REAL=1`) | httpx, katana, gitleaks |
-| Not built here | ffuf and x8: Docker Hub rate-limited the base-image pull (429); retry. grype: its database host `grype.anchore.io` isn't in this environment's allowlist. testssl: apt mirrors don't resolve inside this environment's build containers |
+| Built from their pinned commits | httpx, katana, subfinder, gau, gitleaks, trufflehog, nuclei, trivy, osv-scanner, feroxbuster, ffuf, x8 |
+| Run in the sandbox against the twin lab (`crates/vf-fabric/tests/real_tools.rs`, `VF_FABRIC_REAL=1`) | httpx, katana, ffuf, gitleaks |
+| Not built here | grype: its database host `grype.anchore.io` isn't in this environment's allowlist. testssl: apt mirrors don't resolve inside this environment's build containers |
 
 Until a tool has been run against the twin lab in the sandbox, treat its flags as unverified: a wrong flag fails the run, and can't widen what the tool reaches.
 

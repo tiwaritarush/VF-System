@@ -171,7 +171,7 @@ vf fabric build lab/fabric/catalog/katana.tool.toml
 
 ## Not yet
 
-- The whole catalog run against the twin: 10 of the 14 tools are built from their pinned commits, and httpx, katana and gitleaks have run in the sandbox (`tests/real_tools.rs`); see `lab/fabric/README.md` for what's left and why. Tools that resolve names themselves before using a proxy (testssl.sh) fail closed in the sandbox until vf offers a DNS egress.
+- The whole catalog run against the twin: 12 of the 14 tools are built from their pinned commits, and httpx, katana, ffuf and gitleaks have run in the sandbox (`tests/real_tools.rs`); see `lab/fabric/README.md` for what's left and why. Tools that resolve names themselves before using a proxy (testssl.sh) fail closed in the sandbox until vf offers a DNS egress.
 - DNS egress (dnsx, naabu-style tools) and SOCKS: not offered; such tools can't reach anything.
 - SBOM, `osv-scanner` scan and signature verification of built images, and quarantine with golden tests before a new tool version replaces the old one (PLAN §5b supply chain).
 - Principal tokens injected per run for authenticated tool runs (PLAN allows it; v1 runs every tool as `anonymous`).

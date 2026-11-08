@@ -13,6 +13,7 @@ class = "C2"
 image = "vf-tools/feroxbuster:2.13.1"
 entrypoint = ["/tool"]
 fixed = ["--json", "--output", "/out/ferox.json", "--silent", "--no-state", "--proxy", "http://127.0.0.1:3128"]
+env = { HOME = "/tmp", XDG_CONFIG_HOME = "/tmp" }
 
 [[arg]]
 name = "url"

@@ -14,6 +14,7 @@ class = "C2"
 image = "vf-tools/x8:4.3.0"
 entrypoint = ["/tool"]
 fixed = ["-O", "json", "-o", "/out/x8.json", "-x", "http://127.0.0.1:3128", "-w", "/wordlists/burp-parameter-names.txt"]
+env = { HOME = "/tmp", XDG_CONFIG_HOME = "/tmp" }
 
 [[arg]]
 name = "target"

@@ -14,6 +14,7 @@ class = "C2"
 image = "vf-tools/ffuf:2.3.0"
 entrypoint = ["/tool"]
 fixed = ["-of", "json", "-o", "/out/ffuf.json", "-s", "-noninteractive", "-x", "http://127.0.0.1:3128"]
+env = { HOME = "/tmp", XDG_CONFIG_HOME = "/tmp" }
 
 [[arg]]
 name = "url"

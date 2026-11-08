@@ -101,8 +101,12 @@ async fn real_tools_run_sandboxed_against_the_twin_and_yield_leads_only() {
     assert!(r.leads.iter().all(|l| l.target.starts_with(&base)), "leads are in scope only");
     assert!(r.leads.iter().all(|l| !l.target.contains("/lab/")), "the scope's out-rule holds");
 
-    // ffuf: content discovery with its baked-in wordlist.
+    // ffuf: content discovery with its baked-in wordlist. A local lab takes 50 req/s; the catalog's 5/s is
+    // for real targets.
+    let mut ffuf = ffuf;
+    ffuf.limits.rate = 50;
     let a = args(&[
+        ("rate", vec![json!(50)]),
         ("url", vec![json!(format!("{base}/FUZZ"))]),
         ("wordlist", vec![json!("/wordlists/common.txt")]),
         ("match", vec![json!("200,204,301,302,307,401,403,405")]),
