@@ -19,7 +19,8 @@ ADD --checksum=sha256:47fb86ca6fb3f97e5491161581900d6d99851fb16764eacddf16aa8561
 ADD --checksum=sha256:06e1ac7b390c17eb9e0da416d0599c785a1541813daa95b01c676bc92d55185f ${SECLISTS}/Discovery/Web-Content/raft-small-directories.txt /wordlists/raft-small-directories.txt
 ADD --checksum=sha256:91f7e457415ffd0e4278d13887804036b62240a135a022a6fd6e831a7151899f ${SECLISTS}/Discovery/Web-Content/burp-parameter-names.txt /wordlists/burp-parameter-names.txt
 
-FROM gcr.io/distroless/base-debian12:nonroot
+# distroless/cc: Rust binaries link libgcc_s for unwinding, which distroless/base lacks.
+FROM gcr.io/distroless/cc-debian12:nonroot
 COPY --from=wordlists --chmod=0555 /wordlists /wordlists
 COPY --from=build /tool /tool
 ENTRYPOINT ["/tool"]

@@ -67,14 +67,20 @@ vf fabric build lab/fabric/catalog/katana.tool.toml
 
 This prints the `docker build` command (recipe, pinned repository and commit, build arguments). Add `--yes` to run it. Behind a TLS-inspecting proxy, add `--ca-bundle <file>`: the bundle is mounted as a build secret for the fetching steps, it never becomes part of the image, and verification stays on. Where builds must go through a proxy, add `--proxy http://host:port`: it's passed as Docker's predefined proxy arguments (never in the image history), a loopback proxy builds with the host's network, and Debian-based recipes switch apt to the HTTPS mirror verified against the CA bundle.
 
-**Status (2026-11-08, with the operator's go-ahead):**
+**Status (2026-11-09, built on the owner's machine with the operator's go-ahead):**
 
 | State | Tools |
 |---|---|
 | Built from their pinned commits | all 14: httpx, katana, subfinder, gau, gitleaks, trufflehog, nuclei, trivy, osv-scanner, feroxbuster, ffuf, x8, grype, testssl |
-| Run in the sandbox (`crates/vf-fabric/tests/real_tools.rs`, `VF_FABRIC_REAL=1`) | httpx, katana, ffuf against the twin lab; gitleaks and grype offline |
-| Rebuild pending | trivy, osv-scanner, nuclei: their baked-in data is now copied readable for the nonroot user; the rebuild waits on Docker Hub's rate limit |
-| Not run yet | testssl needs a TLS target and DNS egress (it resolves names itself) |
+| Run in the sandbox against the twin (`crates/vf-fabric/tests/real_tools.rs`, `VF_FABRIC_REAL=1`) | httpx, katana, ffuf, feroxbuster (4,800 requests, the `/lab/` out-rule refused), nuclei (Apache technology templates: "Apache Detection" from the bundle's `Server` header), x8 |
+| Run in the sandbox offline (no network at all) | gitleaks and trufflehog (the planted key's location, never the key), grype, trivy and osv-scanner (lodash 4.17.15's advisories, CVE-2021-23337 among them) |
+| Not run yet | testssl needs a TLS target and DNS egress (it resolves names itself); subfinder and gau are C1 and query public sources about the scope's domains, which a lab on 127.0.0.1 doesn't have |
+
+Running them found four defects the catalog had carried since it was written:
+- **nuclei**: `-exclude-type` named `network`, which nuclei 3.11.1 doesn't know (it's `tcp`): every run exited 2 before sending anything.
+- **feroxbuster, x8**: Rust binaries need `libgcc_s`, which `distroless/base` lacks: they exited 127. `rust.Dockerfile` now uses `distroless/cc`.
+- **osv-scanner**: the baked-in database was empty. The recipe "downloaded" databases by scanning an empty directory, which needs none, and `|| true` hid it; a lockfile without `resolved`/`integrity` doesn't help either (osv-scanner skips unresolved npm packages). The recipe now scans one real manifest per ecosystem and fails unless an offline scan names lodash's advisory and every database is there.
+- **trivy**: none; it ran first time.
 
 Until a tool has been run against the twin lab in the sandbox, treat its flags as unverified: a wrong flag fails the run, and can't widen what the tool reaches.
 

@@ -1,6 +1,6 @@
 # Tool Fabric catalog: gau 2.2.4 (MIT), pinned to https://github.com/lc/gau @ 5d4e1270e632732756fe98717520c43c86e8bd18.
-# Status: pinned and validated by `vf fabric validate`; not yet built or run in the sandbox here (building
-# third-party code is the operator's call: `vf fabric build lab/fabric/catalog/gau.tool.toml`).
+# Status: built from the pinned commit; not yet run in the sandbox (lab/fabric/README.md says why). Building
+# third-party code is the operator's call: `vf fabric build lab/fabric/catalog/gau.tool.toml`.
 # Passive (C1): only the [passive] sources in the signed scope (https://web.archive.org/, https://index.commoncrawl.org/).
 # Archived URLs outside the target's scope are dropped, not reported.
 format = "vf.tool/1"

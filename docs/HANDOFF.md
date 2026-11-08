@@ -4,6 +4,8 @@ Everything the cloud session that built Phases 0–6 knows, for the session that
 computer. Read this first, then `docs/STATUS.md` (what's done, item by item) and `docs/PLAN.md` (why).
 
 Written 2026-11-08 at commit `1e24211` on branch `claude/loving-gates-66kwx2` (repo `tiwaritarush/VF-System`).
+Updated 2026-11-09 by the first local session: §9.1 and §9.2 are done (crAPI and Juice Shop harnesses, the
+real-tool sandbox test with 11 tools); see §2, §3a, §7, §8 and §9.
 
 ---
 
@@ -34,9 +36,10 @@ real-world proof (apps vf didn't write), wiring, and going public (Phase 7).
 | 4c | Method Engine (EV-ordered receding-horizon plans), generated apps (genlab) | 14 vs 5 verified bugs vs fixed order on held-out apps |
 | 5 | Policy Learning (`vf-learn::policy`) | 7 requests vs 56 for the full matrix, same 17 contradictions, readable rules |
 | 6 | Workflow Learning, L# (`vf-learn::workflow`), flowlab | exactly the 4 planted invariant violations as gated findings; 0 on fixed twin |
-| after 6 | Live feeds (NVD, EPSS, OSV.dev) in vf-kb; all 14 catalog tools built; 5 run in the sandbox | `lab_bundle.rs`, `real_tools.rs` |
+| after 6 | Live feeds (NVD, EPSS, OSV.dev) in vf-kb; all 14 catalog tools built; 11 run in the sandbox | `lab_bundle.rs`, `real_tools.rs` |
+| local, 2026-11-09 | crAPI and Juice Shop harnesses (no fixed twins); recon reads Angular bundles; 8 discovery/oracle fixes from real targets | crAPI 4/5 in-class findings, Juice Shop 3/8, 0 false positives; CI `crapi`, `juiceshop` jobs |
 
-Last full local run: **194 tests passed, 0 failed**. CI on the branch: green through run 35+.
+Last full local run (2026-11-09, WSL2 kali): every workspace test passed. CI on the branch: green.
 
 ## 3. Set up on your computer
 
@@ -65,6 +68,24 @@ The binary is `target/release/vf`. Then check everything works:
 cargo test --workspace
 ```
 
+### 3a. The owner's machine, as the first local session set it up (2026-11-09)
+
+Windows 11 with WSL2. Everything runs **inside the `kali-linux` WSL distro**, from a clone in its own filesystem
+(`~/VF-System`), not from the Windows checkout (`C:\Users\tarus\Documents\VF-System`):
+
+- The Windows checkout has `core.autocrlf=true`, so its shell scripts have CRLF line endings and won't run in
+  Linux. Clone from it (or from GitHub) into WSL instead; commit there.
+- kali has its own Docker daemon (`docker.io`), not Docker Desktop's. It had no Compose v2 plugin: the
+  session installed Docker's release binary (v2.40.3, checksum-checked) into `~/.docker/cli-plugins/`. kali's
+  apt is held up by an unrelated ARM toolchain package; don't `apt install` blindly.
+- Rust came from rustup (`~/.cargo/env`); `lab.sh prepare` needs `cargo` on `PATH`, so use a login shell or
+  source that file.
+- Pushing: the WSL clone has no GitHub credentials (the repo is private). The session committed in WSL, then
+  in the Windows checkout ran `git fetch //wsl.localhost/kali-linux/home/tarush/VF-System <branch>`,
+  `git merge --ff-only FETCH_HEAD` and `git push` (Windows has `gh` logged in).
+- Google-hosted downloads (gcr.io, proxy.golang.org) time out now and then from this network; a tool build
+  that fails on a timeout usually works on the next try.
+
 ## 4. Commands you'll use
 
 | Task | Command |
@@ -78,11 +99,13 @@ cargo test --workspace
 | Lab signing key, signed scopes, vault | `./lab/lab.sh prepare` (writes `lab/.data/`, gitignored) |
 | Stop everything | `./lab/lab.sh down` |
 | VAmPI twin pair | `./lab/thirdparty/vampi/vampi.sh up`, `exit-gate`, `down` |
+| crAPI (no fixed twin) | `./lab/thirdparty/crapi/crapi.sh up`, `exit-gate`, `discover`, `down [--wipe]` |
+| Juice Shop (no fixed twin) | `./lab/thirdparty/juiceshop/juiceshop.sh up`, `exit-gate` (fresh database), `discover`, `down` |
 | Gates on example evidence | `vf gates docs/specs/examples/evidence.bola-observed.json --scope docs/specs/examples/scope.lab.toml` |
 | Build a catalog tool | `vf fabric build lab/fabric/catalog/<tool>.tool.toml --yes` |
 | Sandbox images vf needs | `docker build -t vf/fabric-relay:dev crates/vf-fabric-relay` and `docker build -t vf/probe:dev lab/fabric/vf-probe` |
 | Sandbox test (probe) | `VF_FABRIC_DOCKER=1 cargo test -p vf-fabric --test sandbox` |
-| Real tools in the sandbox | `VF_FABRIC_REAL=1 cargo test -p vf-fabric --test real_tools -- --nocapture` (needs httpx, katana, ffuf, gitleaks, grype images; ~5 min) |
+| Real tools in the sandbox | `VF_FABRIC_REAL=1 cargo test -p vf-fabric --test real_tools -- --nocapture` (needs the 11 tool images it names; ~12 min) |
 | Knowledge base from live sources | `vf kb sync --to kbsrc --cve CVE-2021-41773 --osv GHSA-gxr4-xjj5-5px2` then `vf kb build --from kbsrc --out kb.sqlite` |
 | Everything else | `vf --help`, `vf <command> --help` |
 
@@ -170,20 +193,25 @@ These come from the plan and from the owner; keep them.
 
 ## 7. Tool Fabric: exact state
 
-All 14 catalog tools are built from pinned commits, but only in the cloud container. **Those images don't
-exist on your computer: rebuild them locally.**
+All 14 catalog tools are built from pinned commits on the owner's machine (WSL2 kali's Docker, 2026-11-09).
 
-- **Run in the sandbox and passing** (`real_tools.rs`):
-  - httpx, katana and ffuf against the twin;
-  - gitleaks and grype offline.
-- **Rebuild needed:** trivy, osv-scanner and nuclei. Their recipes now copy the baked-in DB and templates
-  readable (`COPY --chmod=0555`). The cloud rebuild hit Docker Hub's 429.
+- **Run in the sandbox and passing** (`real_tools.rs`, 3 tests, ~12 min):
+  - httpx, katana, ffuf, feroxbuster, nuclei and x8 against the twin;
+  - gitleaks, trufflehog, grype, trivy and osv-scanner offline.
 - **Not run yet:**
   - testssl: needs an HTTPS target and DNS egress, which vf doesn't offer yet.
-  - subfinder and gau: C1, passive sources; they need those sources listed in the scope's `[passive]`.
-  - trufflehog, trivy, osv-scanner, nuclei, feroxbuster, x8: built but not exercised.
+  - subfinder and gau: C1, passive sources; they query public data about a real domain, which a lab on
+    127.0.0.1 doesn't have, and need those sources in the scope's `[passive]`.
 
 Fixes already made, so you don't relearn them:
+- **nuclei's protocol types:** `-exclude-type` takes `tcp`, not `network`, in 3.11 (the old value made every
+  run exit 2 before sending anything).
+- **Rust tool images:** feroxbuster and x8 need `libgcc_s`; `rust.Dockerfile` uses `distroless/cc`.
+- **osv-scanner's databases:** downloaded only for ecosystems a scan finds, and an npm lockfile needs
+  `resolved`/`integrity` or the package is skipped. The recipe scans real manifests and checks an offline
+  scan names lodash's advisory.
+- **trufflehog's AWS detector** wants a 40-character secret next to the key id; a 39-character test value
+  finds nothing.
 - **Wordlist images:** wordlists are staged in a scratch stage and copied with `--chmod=0555`. `ADD --chmod=0444`
   made the directory untraversable.
 - **Writable home:** ffuf, feroxbuster and x8 need `HOME=/tmp` (ffuf writes `~/.config/ffuf` on start).
@@ -208,6 +236,27 @@ Fixes already made, so you don't relearn them:
 **VAmPI**
 - Its `/createdb` sometimes returns 500. Its cleanup step uses `retry = 2` (cleanup steps only, max 3).
 
+**crAPI**
+- Its workshop can't reach itself on `localhost:8000`; "contact mechanic" must name the gateway:
+  `mechanic_api = "http://crapi-web/workshop/api/mechanic/receive_report"`.
+- Vehicles come by mail: `crapi.sh` reads the VIN and PIN from the mail catcher's API (`:8025`).
+- No API deletes a post, a service request or an order. A test that creates one can't clean up (G10 holds
+  it). The suite's tests only read state `crapi.sh` seeded, which is why they pass the gates.
+- C7 deletes the owner's video; `crapi.sh exit-gate` uploads a new one first. Run the suite in its order.
+- crAPI's login answers `{"token": null}` for a wrong password, not an error.
+
+**Juice Shop**
+- Basket and user ids are assigned at start; `juiceshop.sh` writes them into the scope's `attributes` before
+  signing. Re-run `up` (fresh database) rather than reusing an old scope.
+- A basket refuses a second item for the same product (500), so discovery records a gap for basket-item
+  deletes. An interrupted discovery leaves its basket item behind: `juiceshop.sh up` starts clean.
+- `POST /api/Feedbacks` and the data export need a CAPTCHA; vf never answers one.
+- `/openapi.json` and other unknown paths answer with the SPA's `index.html` (200).
+
+**Running commands in WSL from Windows tools**
+- `wsl.exe -- bash -c '…'` loses `$variables` and loops on the way in. Put anything non-trivial in a script
+  file and run `wsl.exe -d kali-linux -- bash /mnt/c/…/script.sh`; from Git Bash, set `MSYS_NO_PATHCONV=1`.
+
 **Workflow learning**
 - Outputs are abstracted to status + `status`/`state` + booleans. Never include counters or ids, or the
   machine becomes infinite.
@@ -227,51 +276,47 @@ Fixes already made, so you don't relearn them:
 
 ## 9. What to do next, in order
 
-1. **Rebuild the tool images locally.** First the sandbox images (§4), then:
+**Done 2026-11-09:** the old items 1 (rebuild the tools; real-tool test, now 11 tools) and 2 (crAPI and Juice
+Shop harnesses, measured; `lab/thirdparty/*/README.md`). What those runs showed is item 1 now.
 
-   ```bash
-   for t in httpx katana ffuf gitleaks grype trivy osv-scanner nuclei feroxbuster x8 subfinder gau trufflehog testssl; do ./target/release/vf fabric build lab/fabric/catalog/$t.tool.toml --yes || echo "FAILED $t"; done
-   ```
+1. **Close the gaps real apps exposed** (each is in the apps' READMEs with the evidence):
+   - **Id-level contradictions.** Discovery found none of the documented BOLAs on crAPI (C1 vehicles, C14
+     orders) or Juice Shop (View Basket): those objects have no field a user can write, and contradictions
+     are built from planted canaries. The lattice already records the cross-principal id visibility. Making
+     it a contradiction needs care (an echoed id isn't data): at least a 2xx JSON record whose id field is
+     the object's, from a detail door, while the attacker's own list door hides it. The biggest recall lever.
+   - **JS-rendered UI intent.** All three Juice Shop findings rest on lab ground truth for G8: its UI is an
+     Angular app and vf's intent miner reads server-rendered pages only.
+   - **Cleanup paths.** crAPI's C7 (admin video delete) and Juice Shop's Admin Registration are observed but
+     held because vf can't undo them: the DSL can't send a multipart body (re-upload a video), and Juice Shop
+     can't delete a user. Treating a harness-level reset as verified cleanup would change G10: the owner's
+     call, not a fix.
+   - **Recon on crAPI:** its bundle joins service prefixes to relative paths at run time
+     (`"identity/"` + `"api/v2/…"`); the JS reader doesn't pair them, so recon finds no crAPI API. Recon
+     from a recorded session (Traffic Bus / HAR) is the other way in.
+   - **SSRF (crAPI C11):** needs vf's listener reachable from crAPI's Docker network (`[infrastructure]`
+     bound on the bridge).
+   - **A campaign with no hand-written tests** isn't a CLI yet: `vf campaign` runs queued tests; recon,
+     ranking and discovery's generated tests are separate commands (ties into item 2).
 
-   Then run `VF_FABRIC_REAL=1 cargo test -p vf-fabric --test real_tools -- --nocapture`. Extend it to trivy,
-   osv-scanner (C0, offline: point them at a lockfile or image tarball), nuclei and feroxbuster (C2, at the
-   twin), and update `lab/fabric/README.md` and `docs/STATUS.md`.
-
-2. **crAPI and Juice Shop: the most important gap.** Every lab vf passes except VAmPI was written by the
-   same session that wrote vf.
-   - **Start them:** `./lab/lab.sh up --all` starts both (crAPI's compose is fetched at tag `v1.1.6`; set
-     `CRAPI_VERSION` to a pinned image tag).
-   - **Build a harness for each,** modelled on `lab/thirdparty/vampi/`:
-     - `scope.toml`: local URL, principals with logins (Session Keeper recipes), doors, `unsafe_get` for GETs
-       that write;
-     - `ground_truth.toml`: their documented challenges, with a vf test id, outcome and claim type for each;
-     - `vf-tests/` and a `suite.toml`;
-     - a `*.sh` with up/exit-gate/down.
-   - **Measure honestly,** discovery first: `vf recon`, `vf discover` and a campaign with no hand-written
-     tests. Then the suite. Report recall vs the documented bug list, false positives, and what vf misses and
-     why. Fix what breaks without loosening gates.
-   - **Fixed twins:** these apps don't have them. Precision comes from refutation and from the gates;
-     document that limit.
-   - **Add a CI job** like `vampi` if they run in CI time.
-
-3. **Wire learning into campaigns.**
+2. **Wire learning into campaigns.**
    - Policy-learning contradictions become plays.
    - Workflow learning reads the alphabet from Traffic Bus history and HAR files (`vf bus import-har`), via a
      new `vf learn workflow` CLI.
    - Both run inside `vf campaign`.
 
-4. **Real model workers** (vf-brain worker jobs exist with no-model fallbacks). Keep the bad-model check as a
+3. **Real model workers** (vf-brain worker jobs exist with no-model fallbacks). Keep the bad-model check as a
    gate, and keep models stateless.
 
-5. **A wall-clock 48-hour unattended campaign** on one fixed target. Measure the funnel (leads → candidates →
+4. **A wall-clock 48-hour unattended campaign** on one fixed target. Measure the funnel (leads → candidates →
    findings → accepted) and the cost per verified finding.
 
-6. **Phase 7, going public:**
+5. **Phase 7, going public:**
    - TwinBench (public benchmark of twin pairs) and the PCF spec;
    - a write-up;
    - then **one** authorized bug-bounty program, with the owner reviewing every report before submission.
 
-7. **Still open** (from STATUS):
+6. **Still open** (from STATUS):
    - MITRE CWE/CAPEC XML (host not allowed in the cloud; probably fine locally);
    - a test IdP (Keycloak-class container) for SSO flows;
    - a WebSocket relay;
@@ -298,11 +343,13 @@ Fixes already made, so you don't relearn them:
 - Environment decisions so far (cloud): allowed NVD, CVE Services, EPSS, OSV.dev, grype.anchore.io and
   deb.debian.org; approved building and running the catalog tools.
 
-## 11. A first prompt for the local session
+## 11. A prompt for the next session
+
+The first local session's prompt (rebuild the tools; crAPI and Juice Shop harnesses) is done. A next one:
 
 ```
-Read docs/HANDOFF.md, then docs/STATUS.md. Rebuild the tool images locally (§9.1) and run the real-tool
-sandbox test. Then do §9.2: harnesses for crAPI and Juice Shop modelled on lab/thirdparty/vampi, discovery
-first, then a suite; report recall and false positives honestly and fix what breaks without loosening the
-gates. Commit and push to claude/loving-gates-66kwx2 as you go.
+Read docs/HANDOFF.md (§3a for this machine), then docs/STATUS.md. Do §9.1, starting with id-level
+contradictions in vf-model: design it so an echoed id can never become a finding, prove it on the twin lab
+(no change to its results) and on crAPI and Juice Shop (lab/thirdparty/*), and report what discovery finds
+and misses. Fix what breaks without loosening the gates. Commit and push to claude/loving-gates-66kwx2.
 ```

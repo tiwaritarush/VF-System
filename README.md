@@ -62,7 +62,9 @@ Credentials can live in the **OS keychain** (`vf vault put | import | check | rm
 
 **Phase 2's exit checks hold on the twin lab:** a second party reproduces every finding with their own accounts (11/11, 0/11 on the fixed twin); an excluded type is never reported (T4); severity never exceeds evidence (impact must be exercised to count, sub-tests that didn't run only ever lower it); every report opens with claim, principal, caveat and decision.
 
-Phases 1 and 2 are built except for what needs outside inputs: known-bug tests on crAPI and Juice Shop (not runnable in the build sandbox), the `ldbb` comparison (not in this repository), and a test identity provider for SSO flows (a Keycloak-class container). See [docs/STATUS.md](docs/STATUS.md).
+**And on two with no fixed twin:** [crAPI](lab/thirdparty/crapi/README.md) and [Juice Shop](lab/thirdparty/juiceshop/README.md), measured against their own documented bug lists. crAPI: 4 findings of its 5 cross-principal access-control challenges (the fifth, an admin-API delete, is observed but held: vf can't put the video back). Juice Shop: 3 findings of its 8 in-class challenges out of 116, a fourth reproduced but held (it can't delete the admin it registered). No false positives, and the refutation controls (things each app gets right) are refuted. Discovery with no hand-written tests finds no documented bug on either: their objects have no field a user can write a canary into, or no door of the app's own refuses the attacker, so they stay leads. Every result, miss and reason is in those READMEs.
+
+Phases 1 and 2 are built except for what needs outside inputs: the `ldbb` comparison (not in this repository) and a test identity provider for SSO flows (a Keycloak-class container). See [docs/STATUS.md](docs/STATUS.md).
 
 ## Layout
 

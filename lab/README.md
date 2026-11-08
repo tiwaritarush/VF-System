@@ -87,18 +87,18 @@ For HTTPS targets the proxy intercepts in-scope origins with a local CA it creat
 
 ## Third-party apps
 
-For recall, not twin precision: they have no fixed twins.
+For recall against bugs someone else documented. Each has a harness under `thirdparty/` (scope, ground truth, suite, usage for discovery, and a script with `up`, `exit-gate`, `discover`, `down`); its README has the results.
 
-| App | Pinned to | How |
+| App | Pinned to | Harness |
 |---|---|---|
-| OWASP Juice Shop | `v20.3.0` (commit `aa81d67`) | Built from the git tag by compose |
-| VAmPI | commit `f16052d` | Built from the commit by compose |
-| OWASP crAPI | compose file at tag `v1.1.6` | `lab.sh` fetches `deploy/docker` at that tag and runs it as project `vf-crapi` |
+| OWASP Juice Shop | `v20.3.0` (commit `aa81d67`), built from the commit by compose | [`thirdparty/juiceshop`](thirdparty/juiceshop/README.md): no fixed twin |
+| VAmPI | commit `f16052d` | [`thirdparty/vampi`](thirdparty/vampi/README.md): a twin pair (`vulnerable=1/0`), run natively |
+| OWASP crAPI | compose file at tag `v1.1.6`; images by digest | [`thirdparty/crapi`](thirdparty/crapi/README.md): no fixed twin |
 
-crAPI's images are selected by `CRAPI_VERSION` (default `latest`, as upstream ships it). Check the tag on Docker Hub, then pin it with `CRAPI_VERSION=<tag> ./lab/lab.sh up --all`.
+`lab.sh up --all` starts all three with their default tags (crAPI's images by `CRAPI_VERSION`, default `latest`); the harness scripts pin crAPI's images by digest and give each app the accounts and state its tests need.
 
 ## What was verified, and where
 
 - `./lab/lab.sh up --native`, `status`, `reset` and `down`: run and checked, including real HTTP requests to both twins.
 - Docker mode: the twinlab image was built and both containers ran and passed the health check and a smoke test. The build needed this sandbox's proxy CA injected, so it went through a local copy of the Dockerfile; the committed Dockerfile itself wasn't built here. With host networking (for webhook deliveries to vf's listener), the containerized twins passed `./lab/lab.sh exit-gate` (image built from the local release binary; CI builds the committed Dockerfile).
-- `--all` (Juice Shop, VAmPI, crAPI): **not run here.** Docker Hub was rate-limiting this environment. Run it once on your machine.
+- Juice Shop and crAPI: run on the owner's machine (2026-11-09) through their harnesses, and in CI (`crapi` and `juiceshop` jobs).

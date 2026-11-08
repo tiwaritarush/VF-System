@@ -1,6 +1,6 @@
 # Tool Fabric catalog: httpx 1.12.0 (MIT), pinned to https://github.com/projectdiscovery/httpx @ 4b6a9a9d476f94a4f3a630f37051f5671ecfb1f8.
-# Status: pinned and validated by `vf fabric validate`; not yet built or run in the sandbox here (building
-# third-party code is the operator's call: `vf fabric build lab/fabric/catalog/httpx.tool.toml`).
+# Status: built from the pinned commit and run in the sandbox (crates/vf-fabric/tests/real_tools.rs,
+# VF_FABRIC_REAL=1). Building third-party code is the operator's call: `vf fabric build lab/fabric/catalog/httpx.tool.toml`.
 # httpx resolves names itself before connecting: inside the sandbox it can't (no DNS), so give it in-scope IPs
 # or hosts the proxy can resolve, and expect it to fail closed otherwise.
 format = "vf.tool/1"

@@ -1,6 +1,6 @@
 # Tool Fabric catalog: trufflehog 3.99.8 (AGPL-3.0-only), pinned to https://github.com/trufflesecurity/trufflehog @ ea68ca03c865c5f324e86e849ced20ed3cf9dbbb.
-# Status: pinned and validated by `vf fabric validate`; not yet built or run in the sandbox here (building
-# third-party code is the operator's call: `vf fabric build lab/fabric/catalog/trufflehog.tool.toml`).
+# Status: built from the pinned commit and run in the sandbox (crates/vf-fabric/tests/real_tools.rs,
+# VF_FABRIC_REAL=1). Building third-party code is the operator's call: `vf fabric build lab/fabric/catalog/trufflehog.tool.toml`.
 # Offline (C0) with verification off: verifying a credential means using it, which vf never does from a tool.
 format = "vf.tool/1"
 

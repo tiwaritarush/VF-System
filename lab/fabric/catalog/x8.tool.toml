@@ -1,6 +1,6 @@
 # Tool Fabric catalog: x8 4.3.0 (GPL-3.0-only), pinned to https://github.com/Sh1Yo/x8 @ ab1ba6cd6b32fb7772f6d186facb00decb94d61c.
-# Status: pinned and validated by `vf fabric validate`; not yet built or run in the sandbox here (building
-# third-party code is the operator's call: `vf fabric build lab/fabric/catalog/x8.tool.toml`).
+# Status: built from the pinned commit and run in the sandbox (crates/vf-fabric/tests/real_tools.rs,
+# VF_FABRIC_REAL=1). Building third-party code is the operator's call: `vf fabric build lab/fabric/catalog/x8.tool.toml`.
 # GET only: the egress proxy refuses every other method from a C2 tool.
 format = "vf.tool/1"
 

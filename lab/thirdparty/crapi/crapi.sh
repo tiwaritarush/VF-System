@@ -211,10 +211,18 @@ cmd_discover() {
       -e "s/@${n^^}_VIN@/$(py 'import json,sys; print(json.load(sys.stdin)[0]["vin"])' <<<"$v")/g" "$usage"
   done
   say "crAPI discovery (no hand-written tests)"
-  "$VF" discover "$usage" --scope "$DATA/scope.toml" --trusted "$ROOT/lab/.data/trusted" \
+  local line
+  line="$("$VF" discover "$usage" --scope "$DATA/scope.toml" --trusted "$ROOT/lab/.data/trusted" \
     --vault "$DATA/vault.toml" --approve lab --ledger "$DATA/ledgers/discover-$ts.jsonl" \
-    --episodes "$DATA/episodes.jsonl" --out "$DATA/discover-$ts"
+    --episodes "$DATA/episodes.jsonl" --out "$DATA/discover-$ts" | head -1)"
+  echo "  $line"
   echo "  summary: $DATA/discover-$ts/summary.md"
+  # Expected (README): the two unauthenticated service-request contradictions, both held at G10 (crAPI can't
+  # delete the report the generated test files), so no finding.
+  if [[ $line == *" 2 contradictions, "*" 0 findings" ]]; then say "crAPI discovery: PASS"; else
+    say "crAPI discovery: FAIL (expected 2 contradictions, 0 findings)"
+    return 1
+  fi
 }
 
 case "${1:-}" in

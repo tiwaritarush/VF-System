@@ -1,6 +1,6 @@
 # Tool Fabric catalog: osv-scanner 2.7.0 (Apache-2.0), pinned to https://github.com/google/osv-scanner @ bfe2f84abd2f09fe0b83ba7f6dad40d296762f40.
-# Status: pinned and validated by `vf fabric validate`; not yet built or run in the sandbox here (building
-# third-party code is the operator's call: `vf fabric build lab/fabric/catalog/osv-scanner.tool.toml`).
+# Status: built from the pinned commit and run in the sandbox (crates/vf-fabric/tests/real_tools.rs,
+# VF_FABRIC_REAL=1). Building third-party code is the operator's call: `vf fabric build lab/fabric/catalog/osv-scanner.tool.toml`.
 # Offline (C0) against OSV databases fetched at build time.
 format = "vf.tool/1"
 

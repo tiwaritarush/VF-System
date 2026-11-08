@@ -81,6 +81,36 @@ jobs:
       - if: always()
         run: ./lab/thirdparty/vampi/vampi.sh down
 
+  # Third-party targets with no fixed twin: recall against their documented bugs, refutation controls for
+  # precision (lab/thirdparty/*/README.md).
+  crapi:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - name: crAPI v1.1.6 (images by digest), two accounts seeded through its own flows
+        run: ./lab/thirdparty/crapi/crapi.sh up
+      - name: crAPI exit gate (C1, C2, C4, C14 findings; C7 held; R1, R2 refuted)
+        run: ./lab/thirdparty/crapi/crapi.sh exit-gate
+      - name: crAPI discovery (no hand-written tests)
+        run: ./lab/thirdparty/crapi/crapi.sh discover
+      - if: always()
+        run: ./lab/thirdparty/crapi/crapi.sh down --wipe
+
+  juiceshop:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - name: Juice Shop v20.3.0 (built from its pinned commit), exit gate (J1-J3 findings; J4 held; R1 refuted)
+        run: ./lab/thirdparty/juiceshop/juiceshop.sh exit-gate
+      - name: Juice Shop discovery (no hand-written tests), on a fresh database
+        run: |
+          ./lab/thirdparty/juiceshop/juiceshop.sh up
+          ./lab/thirdparty/juiceshop/juiceshop.sh discover
+      - if: always()
+        run: ./lab/thirdparty/juiceshop/juiceshop.sh down
+
   diagrams:
     runs-on: ubuntu-24.04
     steps:

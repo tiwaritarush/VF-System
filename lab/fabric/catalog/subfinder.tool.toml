@@ -1,6 +1,6 @@
 # Tool Fabric catalog: subfinder 2.17.0 (MIT), pinned to https://github.com/projectdiscovery/subfinder @ c97f25802892093060f0fc424bfc3f39e273693a.
-# Status: pinned and validated by `vf fabric validate`; not yet built or run in the sandbox here (building
-# third-party code is the operator's call: `vf fabric build lab/fabric/catalog/subfinder.tool.toml`).
+# Status: built from the pinned commit; not yet run in the sandbox (lab/fabric/README.md says why). Building
+# third-party code is the operator's call: `vf fabric build lab/fabric/catalog/subfinder.tool.toml`.
 # Passive (C1): it reaches only the sources the signed scope lists under [passive] (https://crt.sh/,
 # https://web.archive.org/). A host it reports is a lead to add to the scope, never a target by itself.
 format = "vf.tool/1"

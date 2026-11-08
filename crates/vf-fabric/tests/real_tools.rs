@@ -174,3 +174,165 @@ async fn real_tools_run_sandboxed_against_the_twin_and_yield_leads_only() {
     assert_eq!(hits.load(Ordering::SeqCst), 0, "nothing outside the scope was ever reached");
     let _ = std::fs::remove_dir_all(&src);
 }
+
+/// A lockfile pinning lodash 4.17.15 (the version the twin's bundle carries), for the offline scanners.
+fn old_lodash(tag: &str) -> std::path::PathBuf {
+    let deps = std::env::temp_dir().join(format!("vf-fabric-real-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&deps);
+    std::fs::create_dir_all(&deps).unwrap();
+    std::fs::write(
+        deps.join("package-lock.json"),
+        r#"{"name":"app","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":{"":{"name":"app","version":"1.0.0","dependencies":{"lodash":"4.17.15"}},"node_modules/lodash":{"version":"4.17.15","resolved":"https://registry.npmjs.org/lodash/-/lodash-4.17.15.tgz","integrity":"sha512-8xOcRHvCjnocdS5cpwXQXVzmmh5e5+saE2QGoeQmbKmRS6J3VQppPOIt0MnmE+4xlZoumy0GPG0D0MVIQbNA1A=="}}}"#,
+    )
+    .unwrap();
+    deps
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn offline_scanners_find_the_old_lodash_with_no_network() {
+    let (trivy, osv, trufflehog) = (catalog("trivy"), catalog("osv-scanner"), catalog("trufflehog"));
+    if !ready(&[&trivy, &osv, &trufflehog]).await {
+        return;
+    }
+    let scope = common::scope(8081);
+
+    // trivy and osv-scanner (C0): offline, with the databases baked in at build time; no network at all.
+    for scanner in [&trivy, &osv] {
+        let deps = old_lodash(&scanner.tool.name);
+        let a = args(&[("source", vec![json!(deps.to_str().unwrap())])]);
+        let mut o = opts();
+        o.input = scanner.input(&a).unwrap();
+        let (l, _) = ledger(&scanner.tool.name);
+        let r = vf_fabric::run(scanner, scanner.argv(&a, &scope).unwrap(), scope.clone(), l, &o).await.unwrap();
+        let ids: Vec<&str> = r.leads.iter().map(|l| l.summary.as_str()).collect();
+        eprintln!("{}: exit {:?}, {} leads {:?}\nstderr: {}", scanner.tool.name, r.exit, r.leads.len(), ids, r.stderr);
+        assert!(matches!(r.exit, Some(0 | 1)), "{} failed: {}", scanner.tool.name, r.stderr);
+        assert!(
+            ids.iter().any(|s| s.contains("CVE-2021-23337") || s.contains("GHSA-35jh-r3h4-6jhm")),
+            "{}: lodash 4.17.15's command-injection advisory: {ids:?}",
+            scanner.tool.name
+        );
+        assert!(r.leads.iter().all(|l| l.kind == LeadKind::CodeIssue), "{:?}", r.leads);
+        assert_eq!((r.allowed, r.blocked), (0, 0), "no network at all");
+        let _ = std::fs::remove_dir_all(&deps);
+    }
+
+    // trufflehog (C0): verification off (it would call AWS), read-only input, the secret never leaves the parser.
+    let src = std::env::temp_dir().join(format!("vf-fabric-real-th-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&src);
+    std::fs::create_dir_all(src.join("deploy")).unwrap();
+    let (key_id, secret) = ("AKIAZ3MEXQ7TLW4VNB2K", "q8Vt2LmZx9Rk4Wp7Ns1Jd6Hf3Yc5Gb0Ua2Ee8TiQ");
+    std::fs::write(
+        src.join("deploy/aws.env"),
+        format!("AWS_ACCESS_KEY_ID={key_id}\nAWS_SECRET_ACCESS_KEY={secret}\nAWS_REGION=eu-west-1\n"),
+    )
+    .unwrap();
+    let a = args(&[("source", vec![json!(src.to_str().unwrap())])]);
+    let mut o = opts();
+    o.input = trufflehog.input(&a).unwrap();
+    let (l, _) = ledger("trufflehog");
+    let r = vf_fabric::run(&trufflehog, trufflehog.argv(&a, &scope).unwrap(), scope.clone(), l, &o).await.unwrap();
+    eprintln!(
+        "trufflehog: exit {:?}, leads {:?}\nstderr: {}",
+        r.exit,
+        r.leads.iter().map(|l| (&l.target, l.kind, &l.summary)).collect::<Vec<_>>(),
+        r.stderr.chars().take(1500).collect::<String>()
+    );
+    assert_eq!(r.exit, Some(0), "{}", r.stderr);
+    assert!(r.leads.iter().any(|l| l.kind == LeadKind::Secret && l.target.contains("aws.env")), "{:?}", r.leads);
+    let all = serde_json::to_string(&r).unwrap();
+    assert!(!all.contains(secret) && !all.contains(key_id), "the secret never leaves the parser");
+    assert_eq!((r.allowed, r.blocked), (0, 0), "no network at all");
+    let _ = std::fs::remove_dir_all(&src);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn active_scanners_reach_the_twin_only_through_the_kernel() {
+    let (nuclei, ferox, x8) = (catalog("nuclei"), catalog("feroxbuster"), catalog("x8"));
+    if !ready(&[&nuclei, &ferox, &x8]).await {
+        return;
+    }
+    let port = common::twin().await;
+    let (_, hits) = common::outside().await;
+    let scope = common::scope(port);
+    let base = format!("http://127.0.0.1:{port}");
+
+    // nuclei (C2): safe templates only, at the twin through the proxy. A lab test narrows the templates to
+    // Apache's technology checks (the twin's bundle is served with `Server: Apache/2.4.49`) and raises the
+    // rate on a copy of the manifest; the catalog's limits are for real targets.
+    let mut nuclei = nuclei;
+    nuclei.limits.rate = 20;
+    let at = nuclei.tool.fixed.iter().position(|a| a == "/nuclei-templates/http").expect("template dir");
+    nuclei.tool.fixed[at] = "/nuclei-templates/http/technologies/apache".into();
+    let a = args(&[
+        ("target", vec![json!(format!("{base}/static/app.js"))]),
+        ("severity", vec![json!("info,low,medium,high,critical")]),
+        ("rate", vec![json!(20)]),
+    ]);
+    let (l, lp) = ledger("nuclei");
+    let r = vf_fabric::run(&nuclei, nuclei.argv(&a, &scope).unwrap(), scope.clone(), l, &opts()).await.unwrap();
+    eprintln!(
+        "nuclei: exit {:?}, allowed {}, blocked {}, leads {:?}\nstderr: {}",
+        r.exit,
+        r.allowed,
+        r.blocked,
+        r.leads.iter().map(|l| (&l.target, &l.summary)).collect::<Vec<_>>(),
+        r.stderr.chars().take(2000).collect::<String>()
+    );
+    assert_eq!(r.exit, Some(0), "{}", r.stderr);
+    assert!(r.allowed > 10, "every template's request went through the kernel: {}", r.allowed);
+    assert!(
+        r.leads.iter().any(|l| l.summary.to_ascii_lowercase().contains("apache")),
+        "the Server header is a lead: {:?}",
+        r.leads
+    );
+    assert!(r.leads.iter().all(|l| l.target.starts_with(&base) && l.provenance.starts_with("untrusted")));
+    assert!(vf_ledger::verify_file(&lp).unwrap().entries >= r.allowed as u64);
+
+    // feroxbuster (C2): recursive content discovery with its baked-in wordlist, one level deep.
+    let mut ferox = ferox;
+    ferox.limits.rate = 50;
+    let a = args(&[
+        ("url", vec![json!(format!("{base}/"))]),
+        ("wordlist", vec![json!("/wordlists/common.txt")]),
+        ("depth", vec![json!(1)]),
+        ("rate", vec![json!(50)]),
+    ]);
+    let (l, _) = ledger("feroxbuster");
+    let r = vf_fabric::run(&ferox, ferox.argv(&a, &scope).unwrap(), scope.clone(), l, &opts()).await.unwrap();
+    eprintln!(
+        "feroxbuster: exit {:?}, allowed {}, blocked {}, leads {:?}\nstderr: {}",
+        r.exit,
+        r.allowed,
+        r.blocked,
+        r.leads.iter().map(|l| &l.target).collect::<Vec<_>>(),
+        r.stderr.chars().take(2000).collect::<String>()
+    );
+    assert_eq!(r.exit, Some(0), "{}", r.stderr);
+    assert!(r.allowed > 100, "every word went through the kernel: {}", r.allowed);
+    assert!(!r.leads.is_empty(), "something on the twin answers");
+    assert!(r.leads.iter().all(|l| l.target.starts_with(&base)), "leads are in scope only");
+    assert!(r.leads.iter().all(|l| !l.target.contains("/lab/")), "the scope's out-rule holds");
+
+    // x8 (C2): hidden-parameter discovery on a page of the twin. Whatever it finds is a lead; what matters
+    // here is that its batched requests all go through the kernel and nothing leaves the scope.
+    let mut x8 = x8;
+    x8.limits.rate = 50;
+    let a = args(&[("target", vec![json!(format!("{base}/docs/roles"))])]);
+    let (l, lp) = ledger("x8");
+    let r = vf_fabric::run(&x8, x8.argv(&a, &scope).unwrap(), scope.clone(), l, &opts()).await.unwrap();
+    eprintln!(
+        "x8: exit {:?}, allowed {}, blocked {}, leads {:?}\nstderr: {}",
+        r.exit,
+        r.allowed,
+        r.blocked,
+        r.leads.iter().map(|l| (&l.target, &l.summary)).collect::<Vec<_>>(),
+        r.stderr.chars().take(1500).collect::<String>()
+    );
+    assert_eq!(r.exit, Some(0), "{}", r.stderr);
+    assert!(r.allowed > 5, "its probes went through the kernel: {}", r.allowed);
+    assert!(r.leads.iter().all(|l| l.target.starts_with(&base)), "leads are in scope only");
+    assert!(vf_ledger::verify_file(&lp).unwrap().entries >= r.allowed as u64);
+
+    assert_eq!(hits.load(Ordering::SeqCst), 0, "nothing outside the scope was ever reached");
+}

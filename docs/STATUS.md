@@ -8,7 +8,7 @@ The working checklist against [PLAN.md §8](PLAN.md). Every item is either **don
 |---|---|---|
 | Four specs + examples (scope, EvidenceSet + gates, DSL, PCF + ledger) | done | `cargo test -p vf-core` parses every example |
 | One-command twin lab, 12 scenarios, twins differ only by the fix | done | `cargo test -p twinlab` (fix-point lint, scenarios, differential corpus) |
-| Third-party lab apps (crAPI, VAmPI, Juice Shop) pinned | done | `lab/compose.yaml`; not run in this sandbox (Docker Hub rate limit) |
+| Third-party lab apps (crAPI, VAmPI, Juice Shop) pinned | done | `lab/compose.yaml`; crAPI's images by digest in `crapi.sh`; all three run locally and in CI |
 | Review `ldbb` | open | `ldbb` isn't in the repository |
 
 ## Phase 1: kernel, gates, executor, Traffic Bus
@@ -19,6 +19,7 @@ The working checklist against [PLAN.md §8](PLAN.md). Every item is either **don
 | Gates G1–G11, Finding typestate, pure severity, preflight | done | `cargo test -p vf-verify` |
 | HTTP client (vault credentials only, checked DNS, no redirects, rate limit, halt) | done | `cargo test -p vf-http` |
 | DSL executor → EvidenceSet → gates, ledger | done | `crates/vf-exec/tests/*` |
+| `record_present` with captured numeric ids (a wanted string matches a JSON number with exactly that text, nothing else converted) | done | `vf-oracle` test; Juice Shop's J1/J2/J3 |
 | Exit gate on the twin lab (vulnerable: 12 findings as expected: 10 in Phase 1, F6F from Phase 2, B1 from Phase 3; fixed: 0) | done | `lab_suite.rs`; `./lab/lab.sh exit-gate`; CI `lab` job |
 | Episode log | done | `cargo test -p vf-brain`; suite asserts one episode per case |
 | Traffic Bus: history, HAR import with attribution, replay/strip_auth/mutate | done | `crates/vf-bus/tests/bus_end_to_end.rs` |
@@ -27,7 +28,8 @@ The working checklist against [PLAN.md §8](PLAN.md). Every item is either **don
 | Durable job queue with checkpoints (interrupted jobs wait for an explicit resume) | done | `crates/vf-campaign/tests/crash_and_resume.rs` |
 | OS keychain vault (`--vault keychain`; macOS Keychain, Windows Credential Manager, Linux kernel keyring) | done | live: exit gate passes reading every credential from the keychain; `vf vault rm` makes the run stop with no request sent |
 | Known bugs on VAmPI (third-party twin pair: vulnerable=1/0): BOLA, mass assignment, password of another user | done | `./lab/thirdparty/vampi/vampi.sh exit-gate`: vulnerable 3 findings as expected, fixed 0; CI `vampi` job |
-| Known BOLAs on crAPI / Juice Shop | open | crAPI is a multi-service stack and Juice Shop a full Node build; neither runs in this sandbox (Docker Hub rate limit) |
+| Known bugs on crAPI (no fixed twin): its documented cross-principal access-control challenges | done: 4 of 5 | `./lab/thirdparty/crapi/crapi.sh exit-gate`; CI `crapi` job. C1, C2, C4, C14 findings (C1, C4, C14 with intent from the app alone); C7 observed but held at G3 (vf can't recreate the deleted video); refutation controls R1, R2 refuted. Every other documented challenge, and why vf doesn't claim it, in [its README](../lab/thirdparty/crapi/README.md) |
+| Known bugs on Juice Shop (no fixed twin): its documented access-control challenges | done: 3 of 8 | `./lab/thirdparty/juiceshop/juiceshop.sh exit-gate`; CI `juiceshop` job. View Basket, Product Tampering, Forged Review findings (intent from lab ground truth: no stricter door, and a JS-rendered UI); Admin Registration reproduces but is held at G10 (Juice Shop can't delete a user); control R1 refuted; 4 out of reach (a duplicate JSON key, CAPTCHAs, an undoable delete). All 116 challenges accounted for in [its README](../lab/thirdparty/juiceshop/README.md) |
 
 ## Phase 2: proof, severity, report, infrastructure
 
@@ -65,6 +67,9 @@ The working checklist against [PLAN.md §8](PLAN.md). Every item is either **don
 | `canary_absent` oracle, `via` on intent doors | done | DSL static checks; used by generated delete tests |
 | Browser channel: headless Chromium through vf's proxy in automated, read-only, credential-free mode; DOM and SSE canaries (`vf-browser`, `vf discover --browser`) | done | `crates/vf-model/tests/discover_twins.rs`: on the vulnerable twin, tenant A's invoice canary in B_member's rendered DOM and event stream, and B1 found from the stream the page opened (5 findings); on the fixed twin, no cross-tenant sightings and 0 findings. The exit gate runs it through the CLI; the browser's own ledger verifies and holds no credential |
 | WebSocket frames | open | the proxy relays buffered HTTP; WebSocket upgrades (and long-lived streams) need a streaming relay |
+| Discovery on third-party apps (no hand-written tests) | done: 0 documented bugs found, 0 false positives | crAPI: 2 contradictions (unauthenticated service requests by VIN, real and undocumented), both held at G10 because crAPI can't delete the report the generated test files; C2 and public posts are leads. Juice Shop: 0 contradictions, 4 leads (any customer reads every complaint). The documented BOLAs (vehicles, orders, baskets) show in the lattice by id only: their objects have no field a user can write, and contradictions are built from planted canaries. Both runs pinned in `crapi.sh discover` / `juiceshop.sh discover` and CI |
+| Discovery fixes from those runs | done | `vf-model` unit tests: an anonymous attacker's negative control is itself through the stricter door (it was itself on the allowing door, so G5 always fired); claims name an anonymous attacker in words; generated ids fit the DSL; a sacrificial copy the app refuses is a recorded gap, not an aborted run; a short or numeric id is "visible" only as an id-named JSON field. `vf-exec`: `shared_with_attacker` is ruled out for an anonymous attacker (it blocked G8). `discover_twins.rs` unchanged |
+| Contradictions on objects with no writable field (id-level) | open | the lattice already records the id visibility that would show crAPI's C1/C14 and Juice Shop's View Basket; making that a contradiction safely (an echoed id isn't data) needs its own design |
 
 ## Phase 3b: Tool Fabric
 
@@ -77,8 +82,8 @@ The working checklist against [PLAN.md §8](PLAN.md). Every item is either **don
 | Parsers: httpx, ffuf, feroxbuster, katana, nuclei, x8, testssl.sh, subfinder, URL lists (gau), gitleaks, trufflehog, SARIF (trivy, grype, osv-scanner) | done | `parse.rs` fixtures in each tool's documented output format; target text sanitized and provenance-tagged; secrets kept by location only |
 | C3/C4: a named person's approval for every run; C4 also needs the scope's `allow_high_risk` | done | `tests/sandbox.rs` |
 | Catalog: 14 third-party tools pinned (release tag commit, license from that commit, recipes; SecLists and nuclei-templates pinned, wordlists by SHA-256) | done | `catalog.rs` |
-| Catalog tools built (operator approved; `--ca-bundle`, `--proxy` for proxied networks) | 14 / 14 | trivy, osv-scanner and nuclei need a rebuild for readable baked-in data (Docker Hub rate limit) |
-| Real tools in the sandbox | httpx, katana, ffuf, gitleaks, grype | `real_tools.rs` (`VF_FABRIC_REAL=1`): every request through the kernel, an HTTPS tunnel the scope doesn't allow refused, a crawler's out-of-scope link refused, leads only, ffuf's 4,751 requests all through the kernel with the scope's `/lab/` out-rule refused, secrets never leave the parser; grype, offline with its baked-in database, names lodash 4.17.15's advisories (the same ones vf-kb matches). It found and fixed a lead-filter bug (plain-HTTP leads dropped after a refused HTTPS tunnel to the same host) |
+| Catalog tools built (operator approved; `--ca-bundle`, `--proxy` for proxied networks) | 14 / 14 | rebuilt on the owner's machine 2026-11-09 (`vf fabric build … --yes`) |
+| Real tools in the sandbox | 11 / 14: httpx, katana, ffuf, feroxbuster, nuclei, x8 at the twin; gitleaks, trufflehog, grype, trivy, osv-scanner offline | `real_tools.rs` (`VF_FABRIC_REAL=1`, 3 tests): every request through the kernel, an HTTPS tunnel the scope doesn't allow refused, a crawler's out-of-scope link refused, leads only, ffuf's 4,751 and feroxbuster's 4,800 requests all through the kernel with the scope's `/lab/` out-rule refused, nuclei's "Apache Detection" from the twin's `Server` header, secrets never leave the parser (gitleaks, trufflehog); grype, trivy and osv-scanner, offline with baked-in databases, name lodash 4.17.15's CVE-2021-23337. It found a lead-filter bug (plain-HTTP leads dropped after a refused HTTPS tunnel) and four catalog defects: nuclei's `-exclude-type network` (not a 3.11 type), feroxbuster's and x8's missing `libgcc_s` (now `distroless/cc`), osv-scanner's empty database (its recipe now checks the offline scan). testssl (TLS + DNS egress) and subfinder/gau (public sources about a real domain) not run |
 | DNS egress, SOCKS, per-run principal tokens, SBOM/scan/signature checks and golden-test quarantine for tool images | open | spec "Not yet" |
 
 ## Phase 3c: recon, ranking, coverage, Supervisor, memory, search ([spec](specs/campaign.md))
@@ -86,6 +91,7 @@ The working checklist against [PLAN.md §8](PLAN.md). Every item is either **don
 | Item | State | Verified by |
 |---|---|---|
 | `vf-recon`: Asset Graph from the scope, a kernel-governed crawler (HTML, JS bundles, robots, sitemaps, OpenAPI, CSP, redirects, well-known probes), wildcards as targets, alias and mirror detection, a per-principal read-only pass, checkpoint/resume, snapshots and diffs, Bus and Fabric imports; `vf recon` | done | `recon_twin.rs`: **127/127 planted assets** on the twin (now with a realistic site: pages, help center, blog, locales, OpenAPI, robots, sitemap, 4 subdomains; `lab/twinlab/assets.toml`, checked to exist on both twins) |
+| JS reader for framework bundles: template literals, HTTP-client method calls (`this.http.get(...)`), a service's `this.host` from the nearest assignment, a leading `${hostServer}` as the origin | done | `extract.rs` test with Juice Shop's own shapes; live: Juice Shop recon went from 15 assets and no API to 429, with View Basket's `GET /rest/basket/{t}` among the ranked APIs. crAPI (relative paths joined to service prefixes at run time) still yields no API: open |
 | `vf-rank`: EV = P × impact ÷ cost from documented OWASP API Top 10 signals; live learning (shared weights plus a per-surface offset); Thompson exploration; `vf rank` | done | `rank_twin.rs`: **all 8 planted-bug assets in the top 10%** (13 of 123; H1 at the cutoff, so narrow); content always below APIs; outcomes move rankings; held out on VAmPI (see the spec) |
 | `policy.unsafe_get` in the scope: GETs that write are writes to the kernel | done | `vf-policy` test; VAmPI's `/createdb` is now refused to recon |
 | `vf-coverage`: coverage ledger (entries per rule and per discovered host, tiers, minimum budgets, deprioritized with reasons), one-boundary plays with R2 (contract pre-read, principal pair, feature state, infrastructure) and readiness requests, R1, Tier 1 basic checks and hygiene, lead investigation with siblings, coverage critic, terminal state `complete` / `incomplete: reason`, funnel | done | `l1_campaign.rs` |

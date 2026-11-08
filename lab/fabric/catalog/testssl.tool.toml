@@ -1,6 +1,6 @@
 # Tool Fabric catalog: testssl 3.2.5 (GPL-2.0-only), pinned to https://github.com/testssl/testssl.sh @ 4f17be931a9d60f3f987975aea8221f1a8eaf7aa.
-# Status: pinned and validated by `vf fabric validate`; not yet built or run in the sandbox here (building
-# third-party code is the operator's call: `vf fabric build lab/fabric/catalog/testssl.tool.toml`).
+# Status: built from the pinned commit; not yet run in the sandbox (lab/fabric/README.md says why). Building
+# third-party code is the operator's call: `vf fabric build lab/fabric/catalog/testssl.tool.toml`.
 # Every TLS connection is a CONNECT tunnel through the egress proxy (one budget unit each).
 format = "vf.tool/1"
 
