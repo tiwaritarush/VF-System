@@ -22,4 +22,5 @@ PLAN §4b asks for an offline, content-hashed mirror of CWE, CAPEC, OWASP, NIST,
 
 - Classification is reproducible: a PCF names its snapshot and carries its signed classification.
 - EPSS scores, CAPEC patterns and NVD CPE matching are missing until those hosts are reachable from where `vf kb sync` runs; nothing else depends on them.
+- Update (2026-11): the environment now allows the NVD, CVE Services, EPSS and OSV.dev hosts. `vf kb sync` fetches NVD records, EPSS scores and OSV records, and the lab bundle carries real ones. MITRE CWE/CAPEC remain unreachable.
 - The parent-link table is small and easy to audit, but it's a transcription: keep it to the CWEs vf classifies into.

@@ -55,6 +55,20 @@ fn every_catalog_manifest_is_pinned_buildable_and_renders_safely() {
         assert!(root().join(&b.recipe).is_file(), "{}: {} exists", t.name, b.recipe);
         let cmd = vf_fabric::build_command(&m).unwrap();
         assert!(cmd.contains(&format!("COMMIT={}", t.commit.as_deref().unwrap())), "{cmd:?}");
+        // Behind a TLS-inspecting proxy the operator passes its CA: a build secret, never a layer.
+        let ca = root().join("Cargo.toml");
+        let with = vf_fabric::build_command_with_ca(&m, Some(&ca)).unwrap();
+        assert!(with.contains(&format!("id={},src={}", vf_fabric::BUILD_CA_SECRET, ca.display())), "{with:?}");
+        // Every step that fetches mounts it (and only reads it if it was given).
+        let recipe = std::fs::read_to_string(root().join(&b.recipe)).unwrap();
+        for step in recipe.split("\nRUN ").skip(1) {
+            let fetches = ["git fetch", "go build", "cargo build", "apt-get", "db update", "download-db"]
+                .iter()
+                .any(|f| step.split("\n\n").next().unwrap_or("").contains(f));
+            if fetches {
+                assert!(step.starts_with("--mount=type=secret,id=vf_ca,required=false"), "{}: {step}", b.recipe);
+            }
+        }
 
         // Networked tools are pointed at the relay explicitly too (not every tool reads HTTP_PROXY); offline
         // ones take no URL at all.

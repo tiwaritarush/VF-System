@@ -9,11 +9,14 @@ ARG TEMPLATES=https://github.com/projectdiscovery/nuclei-templates
 ARG TEMPLATES_COMMIT
 ENV CGO_ENABLED=0 GOFLAGS=-trimpath GOTOOLCHAIN=auto
 WORKDIR /src
-RUN git init -q . && git remote add origin "$REPO" && git fetch -q --depth 1 origin "$COMMIT" \
+RUN --mount=type=secret,id=vf_ca,required=false if [ -s /run/secrets/vf_ca ]; then export SSL_CERT_FILE=/run/secrets/vf_ca GIT_SSL_CAINFO=/run/secrets/vf_ca CARGO_HTTP_CAINFO=/run/secrets/vf_ca; fi \
+ && git init -q . && git remote add origin "$REPO" && git fetch -q --depth 1 origin "$COMMIT" \
  && git checkout -q FETCH_HEAD && test "$(git rev-parse HEAD)" = "$COMMIT"
-RUN go build -ldflags="-s -w -buildid=" -o /out/tool "$PKG"
+RUN --mount=type=secret,id=vf_ca,required=false if [ -s /run/secrets/vf_ca ]; then export SSL_CERT_FILE=/run/secrets/vf_ca GIT_SSL_CAINFO=/run/secrets/vf_ca CARGO_HTTP_CAINFO=/run/secrets/vf_ca; fi \
+ && go build -ldflags="-s -w -buildid=" -o /out/tool "$PKG"
 WORKDIR /templates
-RUN git init -q . && git remote add origin "$TEMPLATES" && git fetch -q --depth 1 origin "$TEMPLATES_COMMIT" \
+RUN --mount=type=secret,id=vf_ca,required=false if [ -s /run/secrets/vf_ca ]; then export SSL_CERT_FILE=/run/secrets/vf_ca GIT_SSL_CAINFO=/run/secrets/vf_ca CARGO_HTTP_CAINFO=/run/secrets/vf_ca; fi \
+ && git init -q . && git remote add origin "$TEMPLATES" && git fetch -q --depth 1 origin "$TEMPLATES_COMMIT" \
  && git checkout -q FETCH_HEAD && test "$(git rev-parse HEAD)" = "$TEMPLATES_COMMIT" && rm -rf .git
 
 FROM gcr.io/distroless/static-debian12:nonroot

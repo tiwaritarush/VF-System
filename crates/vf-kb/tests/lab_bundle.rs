@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use vf_kb::coverage::{Run, Status, coverage};
-use vf_kb::exposure::{Component, fingerprint, matches};
+use vf_kb::exposure::{Component, Sighting, fingerprint, matches};
 use vf_kb::{Kb, build, classify};
 
 fn bundle() -> PathBuf {
@@ -26,7 +26,10 @@ fn the_snapshot_is_reproducible_and_names_its_sources() {
     assert_eq!(a.snapshot().unwrap(), b.snapshot().unwrap(), "same inputs, same snapshot");
     let sources = a.sources().unwrap();
     let names: Vec<&str> = sources.iter().map(|s| s.name.as_str()).collect();
-    assert_eq!(names.len(), 9, "{names:?}");
+    assert_eq!(names.len(), 12, "{names:?}");
+    for feed in ["osv", "nvd", "epss"] {
+        assert!(names.contains(&feed), "{feed} is in the snapshot: {names:?}");
+    }
     assert!(sources.iter().all(|s| s.records > 0 && !s.license.is_empty()));
     assert_eq!(sources.iter().find(|s| s.name == "owasp-asvs-4.0.3").unwrap().version.as_deref(), Some("4.0.3"));
 
@@ -122,14 +125,50 @@ fn version_exposure_matches_ranges_and_kev_and_is_never_a_finding() {
     let cves: Vec<(&str, bool)> = apache.advisories.iter().map(|a| (a.id.as_str(), a.kev.is_some())).collect();
     assert_eq!(cves, [("CVE-2021-41773", true), ("CVE-2021-42013", true)], "both known exploited");
 
+    // EPSS: both Apache CVEs are among the most likely to be exploited of all CVEs.
+    for a in &apache.advisories {
+        let e = a.epss.as_ref().unwrap_or_else(|| panic!("{} has an EPSS score", a.id));
+        assert!(e.percentile.parse::<f64>().unwrap() > 0.99, "{}: {e:?}", a.id);
+    }
+
     let mut newer = seen[1].clone();
     newer.version = "2.4.51".into();
     assert!(matches(&k, &newer).unwrap().advisories.is_empty(), "2.4.51 is past both");
+
+    // OSV.dev: jQuery 3.4.1's XSS advisories come from OSV records; 3.5.0 has the fix.
+    let jq = |v: &str| Sighting {
+        component: Component::Package { ecosystem: "npm".into(), name: "jquery".into() },
+        version: v.into(),
+        seen: "GET /static/vendor.js".into(),
+        evidence: format!("jQuery v{v}"),
+    };
+    let old: Vec<String> = matches(&k, &jq("3.4.1")).unwrap().advisories.into_iter().map(|a| a.id).collect();
+    assert_eq!(old, ["GHSA-gxr4-xjj5-5px2", "GHSA-jpcq-cgw6-v4j6"]);
+    assert!(matches(&k, &jq("3.5.0")).unwrap().advisories.is_empty());
 
     let md = vf_kb::exposure::markdown(&[lodash, apache], &k.snapshot().unwrap());
     assert!(md.starts_with("## Version-based exposure (unverified)"));
     assert!(md.contains("none of them is a finding"));
     assert!(md.contains("**yes**, since 2021-11-03"), "{md}");
+    assert!(md.contains("EPSS (30-day)") && md.contains("% (p99."), "{md}");
+}
+
+#[test]
+fn nvd_cpe_ranges_match_products_without_the_cna_records() {
+    // Without the CVE List records, NVD's CPE match ranges still place Apache 2.4.49 and 2.4.50.
+    let tmp = std::env::temp_dir().join(format!("vf-kb-nvd-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    copy_dir(&bundle(), &tmp);
+    std::fs::remove_dir_all(tmp.join("cve")).unwrap();
+    let k = build(&tmp, &tmp.join("kb.sqlite")).unwrap();
+    let apache = |v: &str| {
+        let s = &fingerprint("GET /", &[("server".into(), format!("Apache/{v} (Unix)"))], "")[0];
+        matches(&k, s).unwrap().advisories.into_iter().map(|a| a.id).collect::<Vec<_>>()
+    };
+    assert_eq!(apache("2.4.49"), ["CVE-2021-41773", "CVE-2021-42013"]);
+    assert_eq!(apache("2.4.50"), ["CVE-2021-42013"]);
+    assert!(apache("2.4.51").is_empty());
+    std::fs::remove_dir_all(&tmp).unwrap();
 }
 
 #[test]

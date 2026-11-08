@@ -1,6 +1,7 @@
 //! The sources a snapshot is built from: where each lives in a source directory, its publisher's URL and
-//! its license. `sync` fetches them from the publishers' own channels (all served from GitHub here: OWASP,
-//! NIST's OSCAL content, CISA's KEV feed, the GitHub Advisory Database and the CVE Program's CVE List).
+//! its license. `sync` fetches them from the publishers' own channels: GitHub for OWASP, NIST's OSCAL
+//! content, CISA's KEV feed, the GitHub Advisory Database and the CVE Program's CVE List; NIST's NVD API
+//! (CPE match ranges), FIRST's EPSS API and OSV.dev's API for the records asked for.
 
 use std::path::Path;
 
@@ -72,7 +73,31 @@ pub const ALL: &[Source] = &[
         license: "CVE Program terms of use",
         url: "https://github.com/CVEProject/cvelistV5",
     },
+    Source {
+        name: "osv",
+        path: "osv",
+        license: "CC BY 4.0 (OSV.dev; each record under its source's terms)",
+        url: "https://osv.dev",
+    },
+    Source {
+        name: "nvd",
+        path: "nvd",
+        license: "Public domain (U.S. Government work), NIST NVD; uses NVD data but isn't endorsed by it",
+        url: "https://nvd.nist.gov",
+    },
+    Source {
+        name: "epss",
+        path: "epss.json",
+        license: "FIRST EPSS, free to use with attribution (FIRST.org)",
+        url: "https://www.first.org/epss/",
+    },
 ];
+
+const NVD: &str = "https://services.nvd.nist.gov/rest/json/cves/2.0";
+const EPSS: &str = "https://api.first.org/data/v1/epss";
+const OSV: &str = "https://api.osv.dev/v1/vulns";
+/// NVD's public rate limit without an API key is 5 requests in 30 seconds.
+const NVD_PACE: std::time::Duration = std::time::Duration::from_millis(6500);
 
 const RAW: &str = "https://raw.githubusercontent.com";
 
@@ -134,10 +159,22 @@ pub fn cve_path(id: &str) -> Option<String> {
         .then(|| format!("cves/{year}/{}xxx/{id}.json", n / 1000))
 }
 
+fn safe_id(id: &str) -> Result<&str, KbError> {
+    let ok =
+        !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    ok.then_some(id).ok_or_else(|| KbError::Other(format!("{id}: not a record id")))
+}
+
 /// Fetch every fixed source, plus the given GitHub advisories (`2020/07/GHSA-p6mc-m468-83gw`, the path under
-/// `advisories/github-reviewed/`) and CVE records, into `dir`. Writes `SOURCES.sha256` listing each file's hash.
-/// Downloads are data: nothing fetched is ever run.
-pub async fn sync(dir: &Path, ghsa: &[String], cves: &[String]) -> Result<Vec<(String, String)>, KbError> {
+/// `advisories/github-reviewed/`), CVE records (from the CVE List, with their NVD record and EPSS score) and
+/// OSV records by id, into `dir`. Writes `SOURCES.sha256` listing each file's hash. Downloads are data:
+/// nothing fetched is ever run.
+pub async fn sync(
+    dir: &Path,
+    ghsa: &[String],
+    cves: &[String],
+    osv: &[String],
+) -> Result<Vec<(String, String)>, KbError> {
     let mut files = fixed_files();
     for g in ghsa {
         let id = g.rsplit('/').next().unwrap_or(g);
@@ -146,9 +183,19 @@ pub async fn sync(dir: &Path, ghsa: &[String], cves: &[String]) -> Result<Vec<(S
             format!("{RAW}/github/advisory-database/main/advisories/github-reviewed/{g}/{id}.json"),
         ));
     }
+    let mut paced = Vec::new();
     for c in cves {
         let p = cve_path(c).ok_or_else(|| KbError::Other(format!("{c}: not a CVE id")))?;
         files.push((format!("cve/{c}.json"), format!("{RAW}/CVEProject/cvelistV5/main/{p}")));
+        paced.push(format!("nvd/{c}.json"));
+        files.push((format!("nvd/{c}.json"), format!("{NVD}?cveId={c}")));
+    }
+    if !cves.is_empty() {
+        files.push(("epss.json".into(), format!("{EPSS}?cve={}", cves.join(","))));
+    }
+    for o in osv {
+        let id = safe_id(o)?;
+        files.push((format!("osv/{id}.json"), format!("{OSV}/{id}")));
     }
     let http = reqwest::Client::builder()
         .https_only(true)
@@ -157,7 +204,14 @@ pub async fn sync(dir: &Path, ghsa: &[String], cves: &[String]) -> Result<Vec<(S
         .build()
         .map_err(|e| KbError::Other(e.to_string()))?;
     let mut out = Vec::new();
+    let mut nvd_calls = 0;
     for (rel, url) in files {
+        if paced.contains(&rel) {
+            if nvd_calls > 0 {
+                tokio::time::sleep(NVD_PACE).await;
+            }
+            nvd_calls += 1;
+        }
         let r = http.get(&url).send().await.map_err(|e| KbError::Other(format!("{url}: {e}")))?;
         if !r.status().is_success() {
             return Err(KbError::Other(format!("{url}: HTTP {}", r.status())));

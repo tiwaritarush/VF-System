@@ -232,6 +232,10 @@ enum FabricCmd {
         manifest: PathBuf,
         #[arg(long)]
         yes: bool,
+        /// A CA bundle to trust while fetching sources (a TLS-inspecting proxy). Mounted as a build secret,
+        /// never part of the image; verification stays on.
+        #[arg(long)]
+        ca_bundle: Option<PathBuf>,
     },
     /// The kill switch: stop a run's containers now (or every fabric container with --all).
     Kill {
@@ -347,10 +351,10 @@ fn fabric(cmd: FabricCmd) -> Result<String, Fail> {
             ));
             Ok(out)
         }
-        FabricCmd::Build { manifest, yes } => {
+        FabricCmd::Build { manifest, yes, ca_bundle } => {
             let m = vf_fabric::Manifest::load(&read(&manifest)?)
                 .map_err(|e| Fail(format!("{}: {e}", manifest.display()), 1))?;
-            let argv = vf_fabric::build_command(&m).map_err(|e| Fail(e, 1))?;
+            let argv = vf_fabric::build_command_with_ca(&m, ca_bundle.as_deref()).map_err(|e| Fail(e, 1))?;
             let shown = argv
                 .iter()
                 .map(|a| if a.contains(' ') { format!("'{a}'") } else { a.clone() })
@@ -416,9 +420,12 @@ enum KbCmd {
         /// A GitHub advisory, as its path under advisories/github-reviewed/ (e.g. 2020/07/GHSA-p6mc-m468-83gw).
         #[arg(long)]
         ghsa: Vec<String>,
-        /// A CVE record from the CVE List (e.g. CVE-2021-41773).
+        /// A CVE record from the CVE List (e.g. CVE-2021-41773), with its NVD record and EPSS score.
         #[arg(long)]
         cve: Vec<String>,
+        /// An OSV.dev record by id (e.g. GHSA-gxr4-xjj5-5px2, PYSEC-2021-19, GO-2022-0969).
+        #[arg(long)]
+        osv: Vec<String>,
     },
     /// Build a snapshot from a source directory.
     Build {
@@ -949,9 +956,9 @@ fn kb(cmd: KbCmd) -> Result<String, Fail> {
     let open = |p: &PathBuf| vf_kb::Kb::open(p).map_err(|e| Fail(format!("{}: {e}", p.display()), 2));
     let kerr = |e: vf_kb::KbError| Fail(e.to_string(), 1);
     match cmd {
-        KbCmd::Sync { to, ghsa, cve } => {
+        KbCmd::Sync { to, ghsa, cve, osv } => {
             io(std::fs::create_dir_all(&to), &to)?;
-            let files = runtime()?.block_on(vf_kb::sources::sync(&to, &ghsa, &cve)).map_err(kerr)?;
+            let files = runtime()?.block_on(vf_kb::sources::sync(&to, &ghsa, &cve, &osv)).map_err(kerr)?;
             Ok(format!("fetched {} files into {} (hashes in SOURCES.sha256)", files.len(), to.display()))
         }
         KbCmd::Build { from, out } => {

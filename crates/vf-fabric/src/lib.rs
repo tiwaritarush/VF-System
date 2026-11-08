@@ -95,6 +95,16 @@ pub struct RunReport {
 /// The `docker build` argv for a manifest's `[build]` recipe: the recipe's directory is the context, and the
 /// pinned repository and commit are build arguments. vf never fetches or builds a tool at run time.
 pub fn build_command(m: &Manifest) -> Result<Vec<String>, String> {
+    build_command_with_ca(m, None)
+}
+
+/// The secret id a recipe's fetching steps mount, if the operator gave one ([`build_command_with_ca`]).
+pub const BUILD_CA_SECRET: &str = "vf_ca";
+
+/// As [`build_command`], with a CA bundle for networks that inspect TLS (a corporate proxy). It's passed as a
+/// BuildKit secret: the fetching steps trust it while they run, and it never becomes part of the image.
+/// Verification stays on; vf never turns it off.
+pub fn build_command_with_ca(m: &Manifest, ca: Option<&std::path::Path>) -> Result<Vec<String>, String> {
     let b = m.build.as_ref().ok_or_else(|| format!("{} has no [build] recipe", m.tool.name))?;
     let commit = m.tool.commit.as_deref().ok_or_else(|| format!("{}: a build needs tool.commit", m.tool.name))?;
     let context =
@@ -106,6 +116,12 @@ pub fn build_command(m: &Manifest) -> Result<Vec<String>, String> {
         .chain(b.args.iter().map(|(k, v)| (k.as_str(), v.as_str())))
     {
         argv.extend(["--build-arg".to_string(), format!("{k}={v}")]);
+    }
+    if let Some(ca) = ca {
+        if !ca.is_file() {
+            return Err(format!("CA bundle {} isn't a file", ca.display()));
+        }
+        argv.extend(["--secret".to_string(), format!("id={BUILD_CA_SECRET},src={}", ca.display())]);
     }
     argv.extend([
         "--label".to_string(),
@@ -246,17 +262,19 @@ pub async fn run(
     let mut s = state.lock().await;
     let refused: Vec<String> = s.refused.iter().cloned().collect();
     // A lead about something vf refused, or about a URL outside the target's scope, is about the proxy or
-    // someone else's site, not the target.
+    // someone else's site, not the target. A refused tunnel (`host:port`, from CONNECT) says nothing about
+    // plain-HTTP requests to the same host:port that vf did forward (a tool trying HTTPS first, say).
     let about_refused = |l: &Lead| {
         s.refused.contains(&l.target)
             || Url::parse(&l.target).is_ok_and(|u| {
                 matches!(u.scheme(), "http" | "https")
                     && (!s.scope.is_in_scope(&u)
-                        || s.refused.contains(&format!(
-                            "{}:{}",
-                            u.host_str().unwrap_or(""),
-                            u.port_or_known_default().unwrap_or(0)
-                        )))
+                        || (u.scheme() == "https"
+                            && s.refused.contains(&format!(
+                                "{}:{}",
+                                u.host_str().unwrap_or(""),
+                                u.port_or_known_default().unwrap_or(0)
+                            ))))
             })
     };
     let (dropped, leads): (Vec<Lead>, Vec<Lead>) = leads.into_iter().partition(about_refused);

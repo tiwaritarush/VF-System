@@ -52,7 +52,8 @@ The working checklist against [PLAN.md §8](PLAN.md). Every item is either **don
 | Every lab finding auto-tagged CWE / OWASP / ASVS / NIST (plus API Top 10, WSTG, Cheat Sheets), signed into its PCF with the snapshot | done | `crates/vf-report/tests/report_from_suite.rs` checks every one of the 11 findings; tags say which are official crosswalks, which vf-authored, and which came through a parent CWE |
 | WSTG coverage report | done | `vf suite --kb --coverage`; the exit gate's report includes it (8 of 115 WSTG tests exercised) |
 | Version exposures listed separately, never counted as findings | done | the twin's `/static/app.js` (lodash 4.17.15 banner, `Server: Apache/2.4.49`): 3 GitHub advisories and 2 KEV-listed CVEs, in their own "unverified" section; the report still counts 11 findings |
-| MITRE CWE/CAPEC XML, FIRST EPSS, OSV.dev feed, NVD CPE | open | their hosts aren't reachable from this environment (ADR 0006) |
+| FIRST EPSS, OSV.dev, NVD CPE match ranges | done | `vf kb sync --cve/--osv`; real records in `lab/kb`; `lab_bundle.rs`: exposures carry EPSS and are ordered KEV first, then EPSS; jQuery 3.4.1's advisories come from OSV.dev; NVD's CPE ranges place Apache 2.4.49/2.4.50 without the CVE List records |
+| MITRE CWE/CAPEC XML | open | `cwe.mitre.org` / `capec.mitre.org` aren't allowed in this environment's network policy (ADR 0006) |
 
 ## Phase 3: Access Lattice and Flow Graph
 

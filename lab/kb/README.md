@@ -13,5 +13,8 @@ The inputs `vf kb build --from lab/kb` turns into the lab's knowledge-base snaps
 | `cisa-kev.json` | [CISA KEV catalog](https://github.com/cisagov/kev-data) | CC0 1.0 | **excerpt**: only CVE-2021-41773 and CVE-2021-42013, same format |
 | `ghsa/` | [GitHub Advisory Database](https://github.com/github/advisory-database) records for lodash (OSV format) | CC BY 4.0, GitHub | none |
 | `cve/` | [CVE List](https://github.com/CVEProject/cvelistV5) records (CVE JSON 5) | CVE Program terms of use | none |
+| `osv/` | [OSV.dev](https://osv.dev) records for jQuery's 3.5.0 XSS fixes (`GHSA-gxr4-xjj5-5px2`, `GHSA-jpcq-cgw6-v4j6`) | CC BY 4.0 | none |
+| `nvd/` | [NVD API 2.0](https://nvd.nist.gov/developers/vulnerabilities) responses for the four bundled CVEs. This product uses NVD data but is not endorsed or certified by the NVD. | Public domain (U.S. Government work) | none |
+| `epss.json` | [FIRST EPSS API](https://www.first.org/epss/api) response for the four bundled CVEs, fetched 2026-11-08 | free to use with attribution, FIRST.org | none |
 
-A full snapshot comes from `vf kb sync --to <dir>` (the whole of every source above), then `vf kb build --from <dir>`. MITRE CWE and CAPEC XML, FIRST EPSS and OSV.dev's own feed aren't in this version: their publishers' hosts weren't reachable from the build environment. CWE names come from the OWASP pages that list them.
+A full snapshot comes from `vf kb sync --to <dir>` (the whole of every source above), then `vf kb build --from <dir>`. MITRE CWE and CAPEC XML aren't in this version: their publisher's hosts aren't reachable from the build environment. CWE names come from the OWASP pages that list them.

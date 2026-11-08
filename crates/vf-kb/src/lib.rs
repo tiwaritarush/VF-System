@@ -70,6 +70,9 @@ CREATE TABLE advisory_range (advisory TEXT NOT NULL, ecosystem TEXT NOT NULL, pa
 CREATE TABLE cve (id TEXT PRIMARY KEY, title TEXT NOT NULL, cwes TEXT NOT NULL, cvss TEXT);
 CREATE TABLE cve_affected (cve TEXT NOT NULL, vendor TEXT NOT NULL, product TEXT NOT NULL, version TEXT NOT NULL,
                            less_than TEXT, less_than_or_equal TEXT);
+CREATE TABLE epss (cve TEXT PRIMARY KEY, score TEXT NOT NULL, percentile TEXT NOT NULL, date TEXT NOT NULL);
+CREATE TABLE nvd_cpe (cve TEXT NOT NULL, vendor TEXT NOT NULL, product TEXT NOT NULL, version TEXT NOT NULL,
+                      start_including TEXT, start_excluding TEXT, end_including TEXT, end_excluding TEXT);
 CREATE TABLE record (kind TEXT NOT NULL, id TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
                      PRIMARY KEY (kind, id));
 CREATE VIRTUAL TABLE search USING fts5 (kind, id, title, body);

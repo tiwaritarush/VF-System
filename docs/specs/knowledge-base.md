@@ -4,7 +4,12 @@ An offline, versioned mirror of public security knowledge, linked into one graph
 
 ## 1. Sources and snapshots
 
-`vf kb sync --to <dir> [--ghsa <path>]... [--cve <id>]...` fetches each source from its publisher (all served from GitHub: OWASP, NIST's OSCAL content, CISA's KEV repository, the GitHub Advisory Database, the CVE Program's CVE List) and writes `SOURCES.sha256`. Downloads are data; nothing fetched is run.
+`vf kb sync --to <dir> [--ghsa <path>]... [--cve <id>]... [--osv <id>]...` fetches each source from its publisher and writes `SOURCES.sha256`:
+- from GitHub: OWASP, NIST's OSCAL content, CISA's KEV repository, the GitHub Advisory Database, and the CVE Program's CVE List;
+- for each `--cve`: its NVD record from NIST's NVD API (paced to NVD's keyless limit of 5 requests per 30 seconds), and its score from FIRST's EPSS API;
+- for each `--osv`: its record from OSV.dev's API.
+
+Downloads are data; nothing fetched is run.
 
 `vf kb build --from <dir> --out kb.sqlite` imports what's there:
 
@@ -19,6 +24,9 @@ An offline, versioned mirror of public security knowledge, linked into one graph
 | `cisa-kev.json` | CISA KEV | known exploited CVEs |
 | `ghsa/*.json` | GitHub Advisory Database (OSV format) | package advisories with version ranges |
 | `cve/*.json` | CVE List (CVE JSON 5) | CNA titles, CWEs, CVSS, affected product versions |
+| `osv/*.json` | OSV.dev (any ecosystem: GHSA, PYSEC, GO, RUSTSEC, …) | package advisories with version ranges; a record also in `ghsa/` stays one advisory |
+| `nvd/*.json` | NVD API 2.0, one CVE each | NVD's CPE match ranges (`versionStart*`/`versionEnd*`) for products |
+| `epss.json` | FIRST EPSS API | probability of exploitation activity in the next 30 days, and its percentile, per CVE |
 
 The **snapshot** is `sha256` over the parser version and, per source, every file's name and hash. Same inputs, same snapshot; one byte changed anywhere, a different one. A malformed record fails the build. Each source's license is recorded with it (`vf kb info`).
 
@@ -54,6 +62,6 @@ An exposure has its own type with no path to a finding, and its own report secti
 
 ## 5. Not in this version
 
-- MITRE CWE and CAPEC XML, FIRST EPSS and OSV.dev's own feed: their publishers' hosts weren't reachable from the build environment. CWE names come from the OWASP pages that list them; the few CWE parent links classification needs are transcribed ([ADR 0006](../adr/0006-knowledge-base.md)).
-- NVD CPE configurations (the NVD API host wasn't reachable); CVE records' own affected data is used instead.
+- MITRE CWE and CAPEC XML: their publisher's hosts aren't reachable from the build environment. CWE names come from the OWASP pages that list them; the few CWE parent links classification needs are transcribed ([ADR 0006](../adr/0006-knowledge-base.md)).
+- NVD CPE matching covers the products vf fingerprints (a vf-authored `vendor:product` table); OSV.dev's bulk per-ecosystem dumps and the full EPSS CSV aren't fetched, only the records asked for.
 - KEV/EPSS daily freshness jobs and Brain priors from advisory history (Phase 4b).

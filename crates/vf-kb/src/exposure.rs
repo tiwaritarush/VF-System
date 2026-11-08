@@ -37,7 +37,32 @@ pub struct Advisory {
     pub fixed: Option<String>,
     /// CISA KEV: known exploited, with the date it was added.
     pub kev: Option<String>,
+    /// FIRST EPSS for the advisory's CVE: how likely exploitation activity is in the next 30 days.
+    pub epss: Option<Epss>,
     pub url: String,
+}
+
+/// An EPSS score and percentile, as FIRST publishes them (decimal strings, 0–1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Epss {
+    pub score: String,
+    pub percentile: String,
+    pub date: String,
+}
+
+impl Epss {
+    fn value(&self) -> f64 {
+        self.score.parse().unwrap_or(0.0)
+    }
+}
+
+/// The CPE `vendor:product` names NVD uses for the products vf fingerprints. vf-authored data, like the rules.
+fn cpe_names(vendor: &str, product: &str) -> &'static [(&'static str, &'static str)] {
+    match (vendor, product) {
+        ("Apache Software Foundation", "Apache HTTP Server") => &[("apache", "http_server")],
+        ("F5", "NGINX") => &[("f5", "nginx"), ("nginx", "nginx")],
+        _ => &[],
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -132,6 +157,12 @@ pub fn matches(kb: &Kb, s: &Sighting) -> Result<Exposure, KbError> {
     let kev = |cve: &str| -> Option<String> {
         c.query_row("SELECT date_added FROM kev WHERE cve = ?1", [cve], |r| r.get(0)).ok()
     };
+    let epss = |cve: &str| -> Option<Epss> {
+        c.query_row("SELECT score, percentile, date FROM epss WHERE cve = ?1", [cve], |r| {
+            Ok(Epss { score: r.get(0)?, percentile: r.get(1)?, date: r.get(2)? })
+        })
+        .ok()
+    };
     match &s.component {
         Component::Package { ecosystem, name } => {
             let mut st = c.prepare(
@@ -164,7 +195,8 @@ pub fn matches(kb: &Kb, s: &Sighting) -> Result<Exposure, KbError> {
                     let cves: Vec<String> =
                         aliases.split(',').filter(|a| a.starts_with("CVE-")).map(String::from).collect();
                     let kev = cves.iter().find_map(|c| kev(c));
-                    advisories.push(Advisory { id, cves, summary, severity, fixed, kev, url });
+                    let epss = cves.iter().find_map(|c| epss(c));
+                    advisories.push(Advisory { id, cves, summary, severity, fixed, kev, epss, url });
                 }
             }
         }
@@ -199,22 +231,79 @@ pub fn matches(kb: &Kb, s: &Sighting) -> Result<Exposure, KbError> {
                     (None, None, _) => cmp_version(v, &stated) == Equal,
                 };
                 if hit && !advisories.iter().any(|a: &Advisory| a.id == cve) {
-                    let kev = kev(&cve);
                     advisories.push(Advisory {
                         url: format!("https://www.cve.org/CVERecord?id={cve}"),
+                        kev: kev(&cve),
+                        epss: epss(&cve),
                         id: cve.clone(),
                         cves: vec![cve],
                         summary: title,
                         severity: cvss,
                         fixed: None,
-                        kev,
                     });
+                }
+            }
+            // NVD's CPE match ranges: structured where CNA records are free text.
+            for (cv, cp) in cpe_names(vendor, product) {
+                let mut st = c.prepare(
+                    "SELECT n.cve, n.version, n.start_including, n.start_excluding, n.end_including, n.end_excluding,
+                            v.title, v.cvss
+                     FROM nvd_cpe n LEFT JOIN cve v ON v.id = n.cve
+                     WHERE n.vendor = ?1 AND n.product = ?2 ORDER BY n.cve",
+                )?;
+                let rows = st.query_map(params![cv, cp], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        [r.get::<_, Option<String>>(2)?, r.get(3)?, r.get(4)?, r.get(5)?],
+                        r.get::<_, Option<String>>(6)?,
+                        r.get::<_, Option<String>>(7)?,
+                    ))
+                })?;
+                for row in rows {
+                    let (cve, version, [si, se, ei, ee], title, cvss) = row?;
+                    let v = s.version.as_str();
+                    let bounded = si.is_some() || se.is_some() || ei.is_some() || ee.is_some();
+                    let hit = if version != "*" && version != "-" {
+                        cmp_version(v, &version) == Equal
+                    } else {
+                        // An unbounded wildcard would match every version: too broad to list.
+                        bounded
+                            && si.as_deref().is_none_or(|x| cmp_version(v, x) != Less)
+                            && se.as_deref().is_none_or(|x| cmp_version(v, x) == Greater)
+                            && ei.as_deref().is_none_or(|x| cmp_version(v, x) != Greater)
+                            && ee.as_deref().is_none_or(|x| cmp_version(v, x) == Less)
+                    };
+                    if hit && !advisories.iter().any(|a: &Advisory| a.id == cve) {
+                        advisories.push(Advisory {
+                            url: format!("https://nvd.nist.gov/vuln/detail/{cve}"),
+                            kev: kev(&cve),
+                            epss: epss(&cve),
+                            summary: title.unwrap_or_else(|| format!("{cve} (NVD CPE match)")),
+                            id: cve.clone(),
+                            cves: vec![cve],
+                            severity: cvss,
+                            fixed: None,
+                        });
+                    }
                 }
             }
         }
     }
-    // Known exploited first.
-    advisories.sort_by(|a, b| b.kev.is_some().cmp(&a.kev.is_some()).then(a.id.cmp(&b.id)));
+    // Known exploited first, then most likely to be exploited (EPSS).
+    advisories.sort_by(|a, b| {
+        b.kev
+            .is_some()
+            .cmp(&a.kev.is_some())
+            .then(
+                b.epss
+                    .as_ref()
+                    .map(Epss::value)
+                    .unwrap_or(-1.0)
+                    .total_cmp(&a.epss.as_ref().map(Epss::value).unwrap_or(-1.0)),
+            )
+            .then(a.id.cmp(&b.id))
+    });
     Ok(Exposure { sighting: s.clone(), advisories })
 }
 
@@ -234,14 +323,14 @@ pub fn markdown(exposures: &[Exposure], snapshot: &str) -> String {
         s.push_str("No component versions matched an advisory.\n");
         return s;
     }
-    s.push_str("| Component | Version | Seen | Advisory | Known exploited (CISA KEV) | Fixed in |\n|---|---|---|---|---|---|\n");
+    s.push_str("| Component | Version | Seen | Advisory | Known exploited (CISA KEV) | EPSS (30-day) | Fixed in |\n|---|---|---|---|---|---|---|\n");
     for e in exposures {
         let comp = match &e.sighting.component {
             Component::Package { ecosystem, name } => format!("{name} ({ecosystem})"),
             Component::Product { product, .. } => product.clone(),
         };
         if e.advisories.is_empty() {
-            s.push_str(&format!("| {comp} | {} | {} | none listed | | |\n", e.sighting.version, e.sighting.seen));
+            s.push_str(&format!("| {comp} | {} | {} | none listed | | | |\n", e.sighting.version, e.sighting.seen));
         }
         for a in &e.advisories {
             let cve = if a.cves.is_empty() || a.cves == [a.id.clone()] {
@@ -250,13 +339,22 @@ pub fn markdown(exposures: &[Exposure], snapshot: &str) -> String {
                 format!(" ({})", a.cves.join(", "))
             };
             s.push_str(&format!(
-                "| {comp} | {} | {} | [{}]({}){cve}: {} | {} | {} |\n",
+                "| {comp} | {} | {} | [{}]({}){cve}: {} | {} | {} | {} |\n",
                 e.sighting.version,
                 e.sighting.seen,
                 a.id,
                 a.url,
                 a.summary,
                 a.kev.as_deref().map(|d| format!("**yes**, since {d}")).unwrap_or_else(|| "no".into()),
+                a.epss
+                    .as_ref()
+                    .map(|e| format!(
+                        "{:.2}% (p{:.2}, {})",
+                        e.value() * 100.0,
+                        e.percentile.parse::<f64>().unwrap_or(0.0) * 100.0,
+                        e.date
+                    ))
+                    .unwrap_or_else(|| "-".into()),
                 a.fixed.as_deref().unwrap_or("-"),
             ));
         }

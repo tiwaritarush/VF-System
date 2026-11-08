@@ -85,8 +85,11 @@ pub(crate) fn all(dir: &Path, tx: &Transaction<'_>) -> Result<Vec<SourceInfo>, K
             "owasp-cheatsheets" => (cheatsheets(tx, &files)?, None),
             "nist-sp800-53-rev5" => nist(tx, &files)?,
             "cisa-kev" => kev(tx, &files)?,
-            "ghsa" => (ghsa(tx, &files)?, None),
+            "ghsa" => (osv_records(tx, &files, true)?, None),
             "cve" => (cve(tx, &files)?, None),
+            "osv" => (osv_records(tx, &files, false)?, None),
+            "nvd" => (nvd(tx, &files)?, None),
+            "epss" => epss(tx, &files)?,
             other => return Err(KbError::Other(format!("no importer for {other}"))),
         };
         out.push(SourceInfo {
@@ -301,15 +304,26 @@ fn kev(tx: &Transaction<'_>, f: &Files) -> Result<(u32, Option<String>), KbError
     Ok((n, version))
 }
 
-/// GitHub Advisory Database records (OSV format).
-fn ghsa(tx: &Transaction<'_>, f: &Files) -> Result<u32, KbError> {
+/// OSV-format records: the GitHub Advisory Database's (`github_only`), or any ecosystem's from OSV.dev.
+fn osv_records(tx: &Transaction<'_>, f: &Files, github_only: bool) -> Result<u32, KbError> {
     let mut n = 0;
     for (p, b) in &f.list {
         let v = json(p, b)?;
         let id = s(&v, "id");
-        if !id.starts_with("GHSA-") {
+        if github_only && !id.starts_with("GHSA-") {
             return Err(bad(p, "not a GitHub advisory"));
         }
+        if id.is_empty() || v.get("affected").is_none() && v.get("withdrawn").is_none() {
+            return Err(bad(p, "not an OSV record"));
+        }
+        // A record OSV.dev and the GitHub Advisory Database both carry is one advisory, not two.
+        tx.execute("DELETE FROM advisory_range WHERE advisory = ?1", [id])?;
+        tx.execute("DELETE FROM search WHERE kind = 'advisory' AND id = ?1", [id])?;
+        let url = if id.starts_with("GHSA-") {
+            format!("https://github.com/advisories/{id}")
+        } else {
+            format!("https://osv.dev/vulnerability/{id}")
+        };
         let ds = v.get("database_specific").cloned().unwrap_or_default();
         let cwes: Vec<&str> =
             ds.get("cwe_ids").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
@@ -324,7 +338,7 @@ fn ghsa(tx: &Transaction<'_>, f: &Files) -> Result<u32, KbError> {
                 s(&v, "published"),
                 cwes.join(","),
                 aliases.join(","),
-                format!("https://github.com/advisories/{id}")
+                url
             ],
         )?;
         for a in v.get("affected").and_then(Value::as_array).into_iter().flatten() {
@@ -418,4 +432,72 @@ fn cve(tx: &Transaction<'_>, f: &Files) -> Result<u32, KbError> {
         n += 1;
     }
     Ok(n)
+}
+
+/// NVD API 2.0 responses, one CVE each: the CPE match ranges NVD's analysts wrote for it.
+fn nvd(tx: &Transaction<'_>, f: &Files) -> Result<u32, KbError> {
+    let mut n = 0;
+    for (p, b) in &f.list {
+        let v = json(p, b)?;
+        let vulns =
+            v.get("vulnerabilities").and_then(Value::as_array).ok_or_else(|| bad(p, "not an NVD API response"))?;
+        for item in vulns {
+            let c = item.get("cve").ok_or_else(|| bad(p, "no cve object"))?;
+            let id = s(c, "id");
+            if !id.starts_with("CVE-") {
+                return Err(bad(p, "no CVE id"));
+            }
+            for conf in c.get("configurations").and_then(Value::as_array).into_iter().flatten() {
+                for node in conf.get("nodes").and_then(Value::as_array).into_iter().flatten() {
+                    for m in node.get("cpeMatch").and_then(Value::as_array).into_iter().flatten() {
+                        if m.get("vulnerable").and_then(Value::as_bool) != Some(true) {
+                            continue;
+                        }
+                        // cpe:2.3:part:vendor:product:version:...
+                        let parts: Vec<&str> = s(m, "criteria").split(':').collect();
+                        if parts.len() < 6 || parts[2] != "a" {
+                            continue;
+                        }
+                        let opt = |k: &str| m.get(k).and_then(Value::as_str);
+                        tx.execute(
+                            "INSERT INTO nvd_cpe VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                            params![
+                                id,
+                                parts[3],
+                                parts[4],
+                                parts[5],
+                                opt("versionStartIncluding"),
+                                opt("versionStartExcluding"),
+                                opt("versionEndIncluding"),
+                                opt("versionEndExcluding")
+                            ],
+                        )?;
+                    }
+                }
+            }
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
+/// FIRST's EPSS API response: the probability of exploitation activity in the next 30 days, per CVE.
+fn epss(tx: &Transaction<'_>, f: &Files) -> Result<(u32, Option<String>), KbError> {
+    let mut n = 0;
+    let mut date = None;
+    for (p, b) in &f.list {
+        let v = json(p, b)?;
+        let rows = v.get("data").and_then(Value::as_array).ok_or_else(|| bad(p, "not an EPSS API response"))?;
+        for r in rows {
+            let (cve, score, pct) = (s(r, "cve"), s(r, "epss"), s(r, "percentile"));
+            let ok = |x: &str| x.parse::<f64>().is_ok_and(|f| (0.0..=1.0).contains(&f));
+            if !cve.starts_with("CVE-") || !ok(score) || !ok(pct) {
+                return Err(bad(p, format!("bad EPSS row for {cve}")));
+            }
+            tx.execute("INSERT OR REPLACE INTO epss VALUES (?1, ?2, ?3, ?4)", params![cve, score, pct, s(r, "date")])?;
+            date = Some(s(r, "date").to_string());
+            n += 1;
+        }
+    }
+    Ok((n, date))
 }
