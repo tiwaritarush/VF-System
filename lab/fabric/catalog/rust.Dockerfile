@@ -1,7 +1,8 @@
 # A Rust tool, built from source at its manifest's pinned commit (with its own Cargo.lock), plus pinned
 # wordlists (SecLists 2026.2, MIT) checked by SHA-256. No apt: the full rust image already has git,
 # pkg-config and libssl-dev, and distroless/base ships glibc, libssl and CA certificates.
-FROM rust:1.97.0-bookworm AS build
+ARG RUST_IMAGE=rust:1.97.0-bookworm
+FROM ${RUST_IMAGE} AS build
 ARG REPO
 ARG COMMIT
 ARG BIN

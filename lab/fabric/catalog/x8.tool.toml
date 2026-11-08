@@ -36,7 +36,8 @@ max_requests = 20000
 
 [build]
 recipe = "lab/fabric/catalog/rust.Dockerfile"
-args = { BIN = "x8" }
+# x8's Cargo.lock pins a `time` release that doesn't compile on Rust >= 1.80 (E0282), so it builds on 1.79.
+args = { BIN = "x8", RUST_IMAGE = "rust:1.79.0-bookworm" }
 
 [[build.input]]
 name = "seclists"

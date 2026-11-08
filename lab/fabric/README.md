@@ -59,13 +59,23 @@ Without the images it skips; with `VF_FABRIC_DOCKER=1` (as in CI) a missing imag
 | grype | 0.121.1 | Apache-2.0 | C0 | `sarif` |
 | osv-scanner | 2.7.0 | Apache-2.0 | C0 | `sarif` |
 
-**None of these has been built or run here.** Building third-party code is the operator's decision. To build one:
+Building third-party code is the operator's decision. To build one:
 
 ```bash
 vf fabric build lab/fabric/catalog/katana.tool.toml
 ```
 
-This prints the `docker build` command (recipe, pinned repository and commit, build arguments). Add `--yes` to run it. Until a tool has been run against the twin lab in the sandbox, treat its flags as unverified: a wrong flag fails the run, and can't widen what the tool reaches.
+This prints the `docker build` command (recipe, pinned repository and commit, build arguments). Add `--yes` to run it. Behind a TLS-inspecting proxy, add `--ca-bundle <file>`: the bundle is mounted as a build secret for the fetching steps, it never becomes part of the image, and verification stays on.
+
+**Status (2026-11-08, with the operator's go-ahead):**
+
+| State | Tools |
+|---|---|
+| Built from their pinned commits | httpx, katana, subfinder, gau, gitleaks, trufflehog, nuclei, trivy, osv-scanner, feroxbuster |
+| Run in the sandbox against the twin lab (`crates/vf-fabric/tests/real_tools.rs`, `VF_FABRIC_REAL=1`) | httpx, katana, gitleaks |
+| Not built here | ffuf and x8: Docker Hub rate-limited the base-image pull (429); retry. grype: its database host `grype.anchore.io` isn't in this environment's allowlist. testssl: apt mirrors don't resolve inside this environment's build containers |
+
+Until a tool has been run against the twin lab in the sandbox, treat its flags as unverified: a wrong flag fails the run, and can't widen what the tool reaches.
 
 C1 tools need the sources they query listed in the signed scope:
 
