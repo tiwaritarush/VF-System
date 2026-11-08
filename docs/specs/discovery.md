@@ -56,8 +56,15 @@ For an object owned by P and another principal Q (skipped if Q outranks P in P's
 |---|---|---|
 | **Read** | Q sees field F through door A; through door D the owner sees F and Q doesn't | setup as in the usage; baseline P reads A; crossing Q reads A; negative control (anonymous, or another principal A refuses); `intent_door` Q reads D; cleanup the owner's usage delete. `bola` if D shows Q nothing of the object, `broken_access_control` if D shows Q the object but not F |
 | **Delete** | Q deletes through door A; door D refuses Q the same delete | baseline; Q tries D, `intent_door` (`via` D) reads back with `canary_absent`; negative attack + control; attack Q deletes through A; crossing P reads back with `canary_absent`; cleanup |
+| **Read (record)** | For an object with no planted field (nothing a user writes: a vehicle, an order, a basket): Q gets **the owner's own record** through door A; through door D the owner sees the object and Q doesn't | as Read, with `record_present` on the owner's record (its id field and every field both got the same) instead of a canary. For an `existing` object the test creates and writes nothing |
 
 The stricter door D is the **app-derived intent signal** (strictest door): no lab ground truth is involved. When the flow graph shows the object's id in a collection the attacker (or anyone) can read, the test gets an **ID-source sub-test** probing that collection; otherwise the ID source stays undemonstrated and severity caps AC at H.
+
+### Records: what counts, and what never does
+
+A read cell that answers 2xx with JSON keeps the object's **record** there: the first JSON object with an id-named field (`id`, `carId`, `order_id`) whose value is exactly the object's id, with its scalar fields. A record-level contradiction needs Q's record to **agree** with the owner's through the same door, beyond the id and timestamps, on two fields, or one text field of 4+ characters, or one reference to another record (an id-named field such as `UserId`, the owner's own id); a lone boolean isn't enough. So an app that echoes the requested id back (`{"carId": "…", "message": "not yours"}`) never makes one: it agrees on nothing.
+
+Short and numeric ids collide across object types (crAPI's order 6 and vehicle 6). A record carrying a **distinctive** id (8+ characters, not all digits) is the object's on the id alone; one carrying a short id counts only if it also shares a field with the object's **reference record** (the owner's, through the object's own detail door). The same rule decides stricter doors, ID sources, and the generated test's oracles (`record_present` with that field, never a bare `6`). If the owner's record changes between discovery and the test, the baseline fails and the test can only end as a lead.
 
 Cross-principal flow with no contradiction (Q sees F everywhere the owner does) is a **lead**: listed, never a test, since nothing the app does says it isn't intended.
 

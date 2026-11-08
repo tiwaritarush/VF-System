@@ -208,7 +208,9 @@ cmd_discover() {
     t="$(login "vf-$n@crapi.test" "$(password "$n")")"
     v="$(api GET /identity/api/v2/vehicle/vehicles "$t")"
     sed -i -e "s/@${n^^}_VEHICLE@/$(py 'import json,sys; print(json.load(sys.stdin)[0]["uuid"])' <<<"$v")/g" \
-      -e "s/@${n^^}_VIN@/$(py 'import json,sys; print(json.load(sys.stdin)[0]["vin"])' <<<"$v")/g" "$usage"
+      -e "s/@${n^^}_VIN@/$(py 'import json,sys; print(json.load(sys.stdin)[0]["vin"])' <<<"$v")/g" \
+      -e "s/@${n^^}_ORDER@/$(api GET /workshop/api/shop/orders/all "$t" | py 'import json,sys; print(json.load(sys.stdin)["orders"][0]["id"])')/g" \
+      "$usage"
   done
   say "crAPI discovery (no hand-written tests)"
   # The whole output, then its first line: `| head -1` closes the pipe while vf is still printing.
@@ -219,10 +221,12 @@ cmd_discover() {
   line="${out%%$'\n'*}"
   echo "  $line"
   echo "  summary: $DATA/discover-$ts/summary.md"
-  # Expected (README): the two unauthenticated service-request contradictions, both held at G10 (crAPI can't
-  # delete the report the generated test files), so no finding.
-  if [[ $line == *" 2 contradictions, "*" 0 findings" ]]; then say "crAPI discovery: PASS"; else
-    say "crAPI discovery: FAIL (expected 2 contradictions, 0 findings)"
+  # Expected (README): C1, C4 and C14 as findings from id-level contradictions (the owner's own record through
+  # a door another door hides it behind); a user reading an order held at G5 (anonymous is the real attacker);
+  # the two unauthenticated service-request contradictions held at G10 (crAPI can't delete the report the
+  # generated test files).
+  if [[ $line == *" 6 contradictions, "*" 3 findings" ]]; then say "crAPI discovery: PASS"; else
+    say "crAPI discovery: FAIL (expected 6 contradictions, 3 findings)"
     return 1
   fi
 }

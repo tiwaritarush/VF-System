@@ -121,6 +121,9 @@ pub enum Access {
     Delete,
 }
 
+/// An object's record in a response: `(its id field, its scalar fields)`.
+pub type Record = (String, BTreeMap<String, Value>);
+
 /// One lattice cell: what `principal` could do to `object` through `door`.
 #[derive(Debug, Clone, Serialize)]
 pub struct Cell {
@@ -133,6 +136,10 @@ pub struct Cell {
     pub fields: BTreeSet<String>,
     /// Read cells: the object's id appeared, as a whole token.
     pub id_visible: bool,
+    /// Read cells answered 2xx with JSON: the object's own record there (the JSON object whose id-named field
+    /// is the object's id), as `(id field, its scalar fields)`. What id-level contradictions compare.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub record: Option<Record>,
     pub status: u16,
     /// Ledger hash of the response.
     pub ledger_ref: String,
@@ -533,6 +540,7 @@ impl<'a> Discovery<'a> {
                         allowed: gone,
                         fields: BTreeSet::new(),
                         id_visible: false,
+                        record: None,
                         status: x.status,
                         ledger_ref: r,
                         channel: Channel::Http,
@@ -600,11 +608,42 @@ fn id_in(body: &str, id: &str) -> bool {
     serde_json::from_str::<Value>(body).is_ok_and(|v| walk(&v, id))
 }
 
+/// The object's own record in a JSON body: the first object (depth first) with a field named like an id
+/// (`id`, `carId`, `order_id`) whose value is exactly the object's id, as `(that field, its scalar fields)`.
+pub(crate) fn record_of(body: &str, id: &str) -> Option<Record> {
+    fn same(x: &Value, id: &str) -> bool {
+        match x {
+            Value::String(s) => s == id,
+            Value::Number(n) => n.to_string() == id,
+            _ => false,
+        }
+    }
+    fn walk(v: &Value, id: &str) -> Option<Record> {
+        match v {
+            Value::Object(o) => {
+                if let Some((k, _)) = o.iter().find(|(k, x)| k.to_ascii_lowercase().ends_with("id") && same(x, id)) {
+                    let scalars = o
+                        .iter()
+                        .filter(|(_, x)| matches!(x, Value::String(_) | Value::Number(_) | Value::Bool(_)))
+                        .map(|(k, x)| (k.clone(), x.clone()))
+                        .collect();
+                    return Some((k.clone(), scalars));
+                }
+                o.values().find_map(|x| walk(x, id))
+            }
+            Value::Array(a) => a.iter().find_map(|x| walk(x, id)),
+            _ => None,
+        }
+    }
+    serde_json::from_str::<Value>(body).ok().and_then(|v| walk(&v, id))
+}
+
 fn read_text(q: &str, o: &Object, d: &Door, body: &str, status: u16, ledger_ref: String) -> Cell {
     let fields: BTreeSet<String> =
         o.canaries.iter().filter(|(_, c)| body.contains(c.as_str())).map(|(f, _)| f.clone()).collect();
     let id_visible = id_in(body, &o.id);
     let allowed = if o.canaries.is_empty() { id_visible } else { !fields.is_empty() };
+    let record = if (200..300).contains(&status) { record_of(body, &o.id) } else { None };
     Cell {
         principal: q.into(),
         object: o.name.clone(),
@@ -613,6 +652,7 @@ fn read_text(q: &str, o: &Object, d: &Door, body: &str, status: u16, ledger_ref:
         allowed,
         fields,
         id_visible,
+        record,
         status,
         ledger_ref,
         channel: Channel::Http,

@@ -3,6 +3,19 @@
 # fills each customer's own basket id (@...@) and runs `vf discover` on it.
 format = "vf.usage/1"
 
+# Each customer's basket (Juice Shop makes one at registration).
+[[existing]]
+name = "bsk_a"
+resource = "basket"
+owner = "alice"
+id = "@ALICE_BASKET_ID@"
+
+[[existing]]
+name = "bsk_b"
+resource = "basket"
+owner = "bob"
+id = "@BOB_BASKET_ID@"
+
 # alice: saves an address and a card, files a complaint, puts something in her basket.
 [[action]]
 as = "alice"
@@ -76,7 +89,13 @@ path = "/api/BasketItems/{item_a}"
 as = "alice"
 door = "api"
 method = "GET"
-path = "/rest/basket/@ALICE_BASKET_ID@"
+path = "/rest/basket/{bsk_a}"
+
+[[action]]
+as = "bob"
+door = "api"
+method = "GET"
+path = "/rest/basket/{bsk_b}"
 
 # bob does the same with his.
 [[action]]

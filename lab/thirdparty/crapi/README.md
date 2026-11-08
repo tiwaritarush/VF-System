@@ -42,11 +42,21 @@ Pinned to tag `v1.1.6` (commit `700f03d`) for the compose file. crAPI publishes 
 
 ### Discovery: no hand-written tests
 
-`vf discover` on `vf-tests/usage.toml` (each user's garage, a post, a mechanic contact, their orders; `crapi.sh` fills in each user's own vehicle): 108 cells, 50 requests, **2 contradictions, 6 leads, 0 findings**.
+`vf discover` on `vf-tests/usage.toml` (each user's garage, a post, a mechanic contact, their orders; `crapi.sh` fills in each user's own vehicle and order): 144 cells, 58 requests, **6 contradictions, 6 leads, 3 findings**, all three documented bugs, each with the same severity as its hand-written test:
 
-- **Contradictions (real, undocumented):** `GET /workshop/api/merchant/service_requests/{VIN}` has no authentication: an anonymous visitor gets the owner's service requests (problem description, email, phone) given the VIN, while `mechanic_report` refuses anonymous visitors. Both generated tests are held at **G10**: the test files a mechanic report to plant its canary, and crAPI has no way to delete one. (Severity would also overstate it: the VIN is a literal in the path, so vf's ID-source check doesn't ask how the attacker gets it.)
+| Generated test | Outcome | Documented as |
+|---|---|---|
+| bob gets alice's vehicle record (`email`, `fullName`) through `GET /identity/api/v2/vehicle/{id}/location`; his vehicle list doesn't show it | **finding**, 5.3, AC:L (ID source: the recent posts) | C1 |
+| bob gets alice's author record (`email`, `nickname`) beside her vehicle id through `GET /community/api/v2/community/posts/recent`; his vehicle list doesn't show the vehicle | **finding**, 5.3 | C4 |
+| an anonymous visitor gets alice's order record (`quantity`, `status`, `transaction_id`) through `GET /workshop/api/shop/orders/{id}`; the order list refuses anonymous visitors | **finding**, 6.3, AC:H, PR:N | C14 |
+| bob gets the same order | lead (G5: anonymous sees it too, so the anonymous test is the real one) | C14 |
+| an anonymous visitor reads a user's service requests through `GET /workshop/api/merchant/service_requests/{VIN}` (×2) | lead (G10: the test files a mechanic report to plant its canary, and crAPI can't delete one) | undocumented |
+
+These come from **record-level contradictions** ([discovery spec](../../../docs/specs/discovery.md) §3): vehicles and orders have no field a user writes, so there's no canary to plant; the contradiction is that another principal gets the owner's own record (its id and fields that agree with what the owner got) through a door while another door of the app hides the object from them. The vehicles and orders are `existing` objects in the usage file, so their generated tests create and write nothing.
+
+- **A false positive caught on the way:** the first version matched alice's *vehicle* record (`"id": 6`) as her *order* 6 (also `6`) and reported an anonymous read of "the order" through the service-request list, plus a bogus ID source. Short numeric ids now count only in a record that also shares a field with the object's own record (here the order's `transaction_id`).
 - **Leads:** other users read posts (public by design in a community: correct as a lead) and mechanic reports by id (C2: a real bug, but no door of crAPI's own refuses the attacker, so discovery has no intent signal: correct as a lead).
-- **Not seen:** C1 and C14. The lattice shows bob reading alice's vehicle location (✓ id) while his vehicle list hides it, which is the C1 contradiction, but contradictions are built from planted canaries and a vehicle has no field a user can write. Orders have none either.
+- **Not seen:** C2 as a finding (above), C7 (discovery tests deletes only on copies it can make, and it can't upload a video).
 
 Running it found three bugs in vf, fixed: a generated test id longer than the DSL allows (now cut with a hash suffix); a claim naming `{attacker}` when the attacker is anonymous; and, for an anonymous attacker with no one below it, a negative control that was the attacker itself on the same door (always fired, so G5 could never pass). Fixing that exposed a fourth: the `shared_with_attacker` library sub-test stayed unresolved for an anonymous attacker (no identity to look for), blocking G8 forever; it's now ruled out, with the reason recorded (public data is `public_by_design`'s question).
 

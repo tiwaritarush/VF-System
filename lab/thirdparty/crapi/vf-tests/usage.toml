@@ -15,6 +15,19 @@ resource = "vehicle"
 owner = "bob"
 id = "@BOB_VEHICLE@"
 
+# Each user's order from the shop (crapi.sh buys one when it sets the account up).
+[[existing]]
+name = "ord_a"
+resource = "order"
+owner = "alice"
+id = "@ALICE_ORDER@"
+
+[[existing]]
+name = "ord_b"
+resource = "order"
+owner = "bob"
+id = "@BOB_ORDER@"
+
 # alice: her garage, a community post, a mechanic, the shop.
 [[action]]
 as = "alice"
@@ -74,6 +87,12 @@ door = "api"
 method = "GET"
 path = "/workshop/api/shop/orders/all"
 
+[[action]]
+as = "alice"
+door = "api"
+method = "GET"
+path = "/workshop/api/shop/orders/{ord_a}"
+
 # bob does the same with his.
 [[action]]
 as = "bob"
@@ -126,3 +145,9 @@ as = "bob"
 door = "api"
 method = "GET"
 path = "/workshop/api/shop/orders/all"
+
+[[action]]
+as = "bob"
+door = "api"
+method = "GET"
+path = "/workshop/api/shop/orders/{ord_b}"

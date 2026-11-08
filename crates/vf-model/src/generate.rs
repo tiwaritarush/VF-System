@@ -42,6 +42,25 @@ fn fit_id(id: String) -> String {
     format!("{keep}.{hash}")
 }
 
+/// An object's record as an oracle: `null` stands for its id, string values are literal. An empty record
+/// (the door showed only a distinctive id) is the id as a whole token.
+fn record_expect(want: Option<&BTreeMap<String, Value>>) -> Expect {
+    let id = format!("{{{ID}}}");
+    match want.filter(|w| !w.is_empty()) {
+        Some(w) => Expect::RecordPresent {
+            fields: w
+                .iter()
+                .map(|(k, v)| match v {
+                    Value::Null => (k.clone(), Value::String(id.clone())),
+                    Value::String(s) => (k.clone(), Value::String(s.replace('{', "{{").replace('}', "}}"))),
+                    other => (k.clone(), other.clone()),
+                })
+                .collect(),
+        },
+        None => Expect::ValuePresent { value: id },
+    }
+}
+
 /// How a claim names the attacker: the `{attacker}` parameter, or, for an anonymous attacker (who has no
 /// parameter), in words.
 fn attacker_in_claim(attacker: &str) -> &'static str {
@@ -136,36 +155,46 @@ fn with_canaries(v: &Value, at: &str) -> Value {
 /// The test (and its ID-source sub-test, if the flow graph shows one) for a candidate.
 pub fn generate(c: &Candidate, m: &Model, u: &UsageFile, scope: &ScopeFile) -> Option<(TestFile, Option<TestFile>)> {
     let o = m.objects.get(&c.object)?;
-    let creator = &u.action[o.creator?];
-    // Generated tests stand alone: the object's creation and updates can't depend on other usage objects.
-    let actions = std::iter::once(creator).chain(o.updates.iter().map(|&i| &u.action[i]));
-    if actions.clone().any(|a| a.refs().iter().any(|r| r != &c.object)) {
-        return None;
-    }
+    let creator = match o.creator {
+        Some(i) => Some(&u.action[i]),
+        // An object the app already had (`existing` in the usage): only reading it can be tested. The test
+        // creates nothing and writes nothing, so there's nothing to clean up.
+        None if o.updates.is_empty() && matches!(c.kind, Kind::ReadRecord { .. }) => None,
+        None => return None,
+    };
     let mut b = Builder::new(&c.object, c);
     let mut steps = Vec::new();
 
-    // Setup: create the object (and plant its other fields) as in the usage, with canaries.
-    let mut create = b.step(
-        "create",
-        StepRole::Setup,
-        &creator.as_principal,
-        &Door::from(creator),
-        creator.json.as_ref().map(|j| with_canaries(j, "")),
-        None,
-    );
-    create.capture.insert(ID.into(), creator.creates.as_ref()?.id.clone());
-    steps.push(create);
-    for (n, &i) in o.updates.iter().enumerate() {
-        let a = &u.action[i];
-        steps.push(b.step(
-            &format!("update-{n}"),
+    if let Some(creator) = creator {
+        // Generated tests stand alone: the object's creation and updates can't depend on other usage objects.
+        let actions = std::iter::once(creator).chain(o.updates.iter().map(|&i| &u.action[i]));
+        if actions.clone().any(|a| a.refs().iter().any(|r| r != &c.object)) {
+            return None;
+        }
+        // Setup: create the object (and plant its other fields) as in the usage, with canaries.
+        let mut create = b.step(
+            "create",
             StepRole::Setup,
-            &a.as_principal,
-            &Door::from(a),
-            a.json.as_ref().map(|j| with_canaries(j, "")),
+            &creator.as_principal,
+            &Door::from(creator),
+            creator.json.as_ref().map(|j| with_canaries(j, "")),
             None,
-        ));
+        );
+        create.capture.insert(ID.into(), creator.creates.as_ref()?.id.clone());
+        steps.push(create);
+        for (n, &i) in o.updates.iter().enumerate() {
+            let a = &u.action[i];
+            steps.push(b.step(
+                &format!("update-{n}"),
+                StepRole::Setup,
+                &a.as_principal,
+                &Door::from(a),
+                a.json.as_ref().map(|j| with_canaries(j, "")),
+                None,
+            ));
+        }
+    } else {
+        b.params.insert(ID.into(), Param { ty: ParamType::String, value: Some(Value::String(o.id.clone())) });
     }
     let mut canaries = BTreeMap::new();
     for f in o.canaries.keys() {
@@ -204,6 +233,52 @@ pub fn generate(c: &Candidate, m: &Model, u: &UsageFile, scope: &ScopeFile) -> O
                 "{} reads {{owner}}'s {} {field} through {}, while {} doesn't show it to them",
                 attacker_in_claim(&c.attacker),
                 o.resource,
+                b.path(&c.door.describe(scope)).replace(&format!("{{{ID}}}"), "{{id}}"),
+                hides.join(" and ").replace(&format!("{{{}}}", c.object), "{{id}}"),
+            );
+            impact = DeclaredImpact {
+                level: DeclaredLevel::Observed,
+                confidentiality: Effect::Low,
+                integrity: Effect::None,
+                availability: Effect::None,
+                subsequent: Cia { confidentiality: Effect::None, integrity: Effect::None, availability: Effect::None },
+            };
+        }
+        Kind::ReadRecord { id_field, fields, intent_want, .. } => {
+            // The owner's record, exactly: its id (a placeholder) and the fields both principals got the same.
+            let mut want: BTreeMap<String, Value> = fields
+                .iter()
+                .map(|(k, v)| {
+                    let v = match v {
+                        // Braces in a value are literal, not placeholders.
+                        Value::String(s) => Value::String(s.replace('{', "{{").replace('}', "}}")),
+                        other => other.clone(),
+                    };
+                    (k.clone(), v)
+                })
+                .collect();
+            want.insert(id_field.clone(), Value::String(format!("{{{ID}}}")));
+            let expect = || Some(Expect::RecordPresent { fields: want.clone() });
+            steps.push(b.step("owner-reads", StepRole::Baseline, &c.owner, &c.door, None, expect()));
+            steps.push(b.step("attacker-reads", StepRole::Crossing, &c.attacker, &c.door, None, expect()));
+            let negative_door = c.negative_door.as_ref().unwrap_or(&c.door);
+            steps.push(b.step("negative-reads", StepRole::NegativeControl, &c.negative, negative_door, None, expect()));
+            for (n, d) in c.intent.iter().enumerate() {
+                // Does the stricter door show the attacker this object at all: its record there, or its id.
+                let e = record_expect(intent_want.get(n));
+                steps.push(b.step(&format!("stricter-door-{n}"), StepRole::IntentDoor, &c.attacker, d, None, Some(e)));
+            }
+            let shown: Vec<&str> = fields.keys().map(String::as_str).collect();
+            oracle_class = "canary_cross_principal";
+            vuln_type = "bola";
+            claimed = format!("read:{}@{{owner}}", o.resource);
+            title = format!("Discovered: {} record readable through {}", o.resource, c.door.describe(scope));
+            let hides: Vec<String> = c.intent.iter().map(|d| d.describe(scope)).collect();
+            claim = format!(
+                "{} reads {{owner}}'s {} ({}) through {}, while {} doesn't show it to them",
+                attacker_in_claim(&c.attacker),
+                o.resource,
+                shown.join(", "),
                 b.path(&c.door.describe(scope)).replace(&format!("{{{ID}}}"), "{{id}}"),
                 hides.join(" and ").replace(&format!("{{{}}}", c.object), "{{id}}"),
             );
@@ -262,6 +337,7 @@ pub fn generate(c: &Candidate, m: &Model, u: &UsageFile, scope: &ScopeFile) -> O
     let kind = match c.kind {
         Kind::Read { ref field } => format!("read-{}", slug(field)),
         Kind::Delete => "delete".into(),
+        Kind::ReadRecord { .. } => "read-record".into(),
     };
     // The door and the static part of its path: /invoices/{inv_a} on api-v1 is `api-v1.invoices`.
     let at: Vec<String> = c.door.path.split('/').filter(|p| !p.is_empty() && !p.contains('{')).map(slug).collect();
@@ -346,7 +422,10 @@ pub fn generate(c: &Candidate, m: &Model, u: &UsageFile, scope: &ScopeFile) -> O
                     write: false,
                     capture: BTreeMap::new(),
                     require: None,
-                    expect: Some(Expect::ValuePresent { value: format!("{{{ID}}}") }),
+                    expect: Some(match &c.kind {
+                        Kind::ReadRecord { source_want, .. } => record_expect(Some(source_want)),
+                        _ => Expect::ValuePresent { value: format!("{{{ID}}}") },
+                    }),
                     sign: None,
                     rotates: None,
                     ok_if: None,

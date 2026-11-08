@@ -42,11 +42,11 @@ vf's claimed class is cross-principal access control: one principal reaching ano
 
 ### Discovery: no hand-written tests
 
-`vf discover` on `vf-tests/usage.toml` (each customer's addresses, cards, complaints and basket items): 144 cells, 107 requests, **0 contradictions, 4 leads, 0 findings**.
+`vf discover` on `vf-tests/usage.toml` (each customer's basket, addresses, cards, complaints and basket items): 148 cells, 112 requests, **0 contradictions, 10 leads, 0 findings**.
 
-- **Leads:** any signed-in customer (and the administrator) reads everyone's complaints through `GET /api/Complaints`. Real and undocumented, but no door of Juice Shop's own refuses it (by-id reads are refused to everyone, owner included), so there's no app-derived intent signal: correct as a lead.
+- **View Basket, as a lead:** bob (and the administrator) gets alice's own basket record (her `UserId`) through `GET /rest/basket/{id}`, a record-level read ([discovery spec](../../../docs/specs/discovery.md) §3). It stays a lead: the basket has no other door, so no door of Juice Shop's own refuses bob, and discovery has no app-derived intent signal. The same goes for basket items (`GET /api/BasketItems/{id}`, undocumented) and complaints (`GET /api/Complaints`: every customer reads everyone's; undocumented). Correct as leads; the suite turns View Basket into a finding only with lab ground truth.
 - **Protected, as they should be:** addresses and cards: no other principal reads or deletes them.
-- **Not seen:** View Basket. The lattice shows bob getting alice's basket and basket item by id, but contradictions need a planted canary and a basket has no field a customer can write. Product Tampering and Forged Review are writes, and discovery tests reads and deletes only.
+- **Not seen:** Product Tampering and Forged Review are writes, and discovery tests reads and deletes only.
 - **Gap, recorded:** no delete cells for basket items, because Juice Shop refuses a second basket item for the same product, so vf couldn't make a sacrificial copy.
 
 Running it found two bugs in vf, fixed: a sacrificial copy the app refused aborted the whole run (it's now a recorded gap in the lattice and the summary); and a short numeric id (`10`) counted as "visible" wherever the token appeared (a phone number, a count), which could confirm an ID source that isn't one (a short or all-digit id now counts only as the value of a JSON field named like an id).

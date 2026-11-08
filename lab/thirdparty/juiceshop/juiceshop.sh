@@ -153,10 +153,10 @@ cmd_discover() {
   line="${out%%$'\n'*}"
   echo "  $line"
   echo "  summary: $DATA/discover-$ts/summary.md"
-  # Expected (README): no contradiction (addresses and cards are protected; complaints are readable by every
-  # customer, but no door of Juice Shop's own refuses them: leads), so no finding.
-  if [[ $line == *" 0 contradictions, 4 leads, "*" 0 findings" ]]; then say "Juice Shop discovery: PASS"; else
-    say "Juice Shop discovery: FAIL (expected 0 contradictions, 4 leads, 0 findings)"
+  # Expected (README): no contradiction. Addresses and cards are protected; baskets (View Basket), basket items
+  # and complaints are readable by other customers, but no door of Juice Shop's own refuses them: 10 leads.
+  if [[ $line == *" 0 contradictions, 10 leads, "*" 0 findings" ]]; then say "Juice Shop discovery: PASS"; else
+    say "Juice Shop discovery: FAIL (expected 0 contradictions, 10 leads, 0 findings)"
     return 1
   fi
 }

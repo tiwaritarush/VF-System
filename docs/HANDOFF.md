@@ -85,6 +85,10 @@ Windows 11 with WSL2. Everything runs **inside the `kali-linux` WSL distro**, fr
   `git merge --ff-only FETCH_HEAD` and `git push` (Windows has `gh` logged in).
 - Google-hosted downloads (gcr.io, proxy.golang.org) time out now and then from this network; a tool build
   that fails on a timeout usually works on the next try.
+- **WSL stops the kali VM when no Windows-side session is attached**, and every container stops with it
+  (crAPI's show `Exited (255)`). Keep a session open while you work (`wsl.exe -d kali-linux -- sleep 86400`
+  in the background) and rerun `crapi.sh up` / `juiceshop.sh up` after a gap. Docker Desktop isn't needed
+  (kali has its own daemon); leave it off.
 
 ## 4. Commands you'll use
 
@@ -280,11 +284,9 @@ Fixes already made, so you don't relearn them:
 Shop harnesses, measured; `lab/thirdparty/*/README.md`). What those runs showed is item 1 now.
 
 1. **Close the gaps real apps exposed** (each is in the apps' READMEs with the evidence):
-   - **Id-level contradictions.** Discovery found none of the documented BOLAs on crAPI (C1 vehicles, C14
-     orders) or Juice Shop (View Basket): those objects have no field a user can write, and contradictions
-     are built from planted canaries. The lattice already records the cross-principal id visibility. Making
-     it a contradiction needs care (an echoed id isn't data): at least a 2xx JSON record whose id field is
-     the object's, from a detail door, while the attacker's own list door hides it. The biggest recall lever.
+   - ~~Id-level contradictions~~ **done** (record-level contradictions, discovery spec §3): crAPI's C1,
+     C4 and C14 now come out of discovery with no hand-written test. Juice Shop's View Basket shows as a lead
+     (no stricter door in the app). Keep the short-id rule: crAPI's order 6 and vehicle 6 collided once.
    - **JS-rendered UI intent.** All three Juice Shop findings rest on lab ground truth for G8: its UI is an
      Angular app and vf's intent miner reads server-rendered pages only.
    - **Cleanup paths.** crAPI's C7 (admin video delete) and Juice Shop's Admin Registration are observed but
@@ -348,8 +350,8 @@ Shop harnesses, measured; `lab/thirdparty/*/README.md`). What those runs showed 
 The first local session's prompt (rebuild the tools; crAPI and Juice Shop harnesses) is done. A next one:
 
 ```
-Read docs/HANDOFF.md (§3a for this machine), then docs/STATUS.md. Do §9.1, starting with id-level
-contradictions in vf-model: design it so an echoed id can never become a finding, prove it on the twin lab
-(no change to its results) and on crAPI and Juice Shop (lab/thirdparty/*), and report what discovery finds
-and misses. Fix what breaks without loosening the gates. Commit and push to claude/loving-gates-66kwx2.
+Read docs/HANDOFF.md (§3a for this machine), then docs/STATUS.md. Continue §9.1 with JS-rendered UI
+intent (Juice Shop's findings rest on lab ground truth), then crAPI recon. Prove each on the twin lab (no
+change to its results) and on crAPI and Juice Shop (lab/thirdparty/*); report what it finds and misses.
+Fix what breaks without loosening the gates. Commit and push to claude/loving-gates-66kwx2.
 ```
