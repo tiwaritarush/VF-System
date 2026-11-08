@@ -211,10 +211,12 @@ cmd_discover() {
       -e "s/@${n^^}_VIN@/$(py 'import json,sys; print(json.load(sys.stdin)[0]["vin"])' <<<"$v")/g" "$usage"
   done
   say "crAPI discovery (no hand-written tests)"
-  local line
-  line="$("$VF" discover "$usage" --scope "$DATA/scope.toml" --trusted "$ROOT/lab/.data/trusted" \
+  # The whole output, then its first line: `| head -1` closes the pipe while vf is still printing.
+  local out line
+  out="$("$VF" discover "$usage" --scope "$DATA/scope.toml" --trusted "$ROOT/lab/.data/trusted" \
     --vault "$DATA/vault.toml" --approve lab --ledger "$DATA/ledgers/discover-$ts.jsonl" \
-    --episodes "$DATA/episodes.jsonl" --out "$DATA/discover-$ts" | head -1)"
+    --episodes "$DATA/episodes.jsonl" --out "$DATA/discover-$ts")"
+  line="${out%%$'\n'*}"
   echo "  $line"
   echo "  summary: $DATA/discover-$ts/summary.md"
   # Expected (README): the two unauthenticated service-request contradictions, both held at G10 (crAPI can't

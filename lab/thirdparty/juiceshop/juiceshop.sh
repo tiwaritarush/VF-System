@@ -145,10 +145,12 @@ cmd_discover() {
     sed -i "s/@${n^^}_BASKET_ID@/$bid/g" "$usage"
   done
   say "Juice Shop discovery (no hand-written tests)"
-  local line
-  line="$("$VF" discover "$usage" --scope "$DATA/scope.toml" --trusted "$ROOT/lab/.data/trusted" \
+  # The whole output, then its first line: `| head -1` closes the pipe while vf is still printing.
+  local out line
+  out="$("$VF" discover "$usage" --scope "$DATA/scope.toml" --trusted "$ROOT/lab/.data/trusted" \
     --vault "$DATA/vault.toml" --approve lab --ledger "$DATA/ledgers/discover-$ts.jsonl" \
-    --episodes "$DATA/episodes.jsonl" --out "$DATA/discover-$ts" | head -1)"
+    --episodes "$DATA/episodes.jsonl" --out "$DATA/discover-$ts")"
+  line="${out%%$'\n'*}"
   echo "  $line"
   echo "  summary: $DATA/discover-$ts/summary.md"
   # Expected (README): no contradiction (addresses and cards are protected; complaints are readable by every
