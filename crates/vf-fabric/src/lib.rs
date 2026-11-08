@@ -95,7 +95,17 @@ pub struct RunReport {
 /// The `docker build` argv for a manifest's `[build]` recipe: the recipe's directory is the context, and the
 /// pinned repository and commit are build arguments. vf never fetches or builds a tool at run time.
 pub fn build_command(m: &Manifest) -> Result<Vec<String>, String> {
-    build_command_with_ca(m, None)
+    build_command_with(m, &BuildNetwork::default())
+}
+
+/// How a build reaches the network, for operators behind a proxy.
+#[derive(Debug, Clone, Default)]
+pub struct BuildNetwork<'a> {
+    /// A CA bundle to trust while fetching (a TLS-inspecting proxy): a build secret, never a layer.
+    pub ca: Option<&'a std::path::Path>,
+    /// An HTTP(S) proxy URL the fetching steps use (`http://host:port`). A proxy on the build host's
+    /// loopback needs the host's network for the build, which vf then asks for (`--network host`).
+    pub proxy: Option<&'a str>,
 }
 
 /// The secret id a recipe's fetching steps mount, if the operator gave one ([`build_command_with_ca`]).
@@ -105,6 +115,12 @@ pub const BUILD_CA_SECRET: &str = "vf_ca";
 /// BuildKit secret: the fetching steps trust it while they run, and it never becomes part of the image.
 /// Verification stays on; vf never turns it off.
 pub fn build_command_with_ca(m: &Manifest, ca: Option<&std::path::Path>) -> Result<Vec<String>, String> {
+    build_command_with(m, &BuildNetwork { ca, proxy: None })
+}
+
+/// As [`build_command`], with the operator's network settings ([`BuildNetwork`]).
+pub fn build_command_with(m: &Manifest, net: &BuildNetwork<'_>) -> Result<Vec<String>, String> {
+    let ca = net.ca;
     let b = m.build.as_ref().ok_or_else(|| format!("{} has no [build] recipe", m.tool.name))?;
     let commit = m.tool.commit.as_deref().ok_or_else(|| format!("{}: a build needs tool.commit", m.tool.name))?;
     let context =
@@ -122,6 +138,23 @@ pub fn build_command_with_ca(m: &Manifest, ca: Option<&std::path::Path>) -> Resu
             return Err(format!("CA bundle {} isn't a file", ca.display()));
         }
         argv.extend(["--secret".to_string(), format!("id={BUILD_CA_SECRET},src={}", ca.display())]);
+    }
+    if let Some(p) = net.proxy {
+        let u = Url::parse(p).map_err(|e| format!("proxy {p}: {e}"))?;
+        if !matches!(u.scheme(), "http" | "https") || u.host_str().is_none() || !u.username().is_empty() {
+            return Err(format!("proxy {p}: give http(s)://host:port, with no credentials in it"));
+        }
+        let loopback = matches!(u.host(), Some(url::Host::Ipv4(a)) if a.is_loopback())
+            || matches!(u.host(), Some(url::Host::Ipv6(a)) if a.is_loopback())
+            || u.host_str() == Some("localhost");
+        if loopback {
+            argv.extend(["--network".to_string(), "host".to_string()]);
+        }
+        // Docker's predefined proxy arguments: in the steps' environment, never in the image's history.
+        for k in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"] {
+            argv.extend(["--build-arg".to_string(), format!("{k}={p}")]);
+        }
+        argv.extend(["--build-arg".to_string(), "NO_PROXY=localhost,127.0.0.1".to_string()]);
     }
     argv.extend([
         "--label".to_string(),

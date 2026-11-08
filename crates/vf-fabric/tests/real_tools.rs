@@ -51,7 +51,8 @@ fn args(pairs: &[(&str, Vec<Value>)]) -> BTreeMap<String, Vec<Value>> {
 #[tokio::test(flavor = "multi_thread")]
 async fn real_tools_run_sandboxed_against_the_twin_and_yield_leads_only() {
     let (httpx, katana, ffuf, gitleaks) = (catalog("httpx"), catalog("katana"), catalog("ffuf"), catalog("gitleaks"));
-    if !ready(&[&httpx, &katana, &ffuf, &gitleaks]).await {
+    let grype = catalog("grype");
+    if !ready(&[&httpx, &katana, &ffuf, &gitleaks, &grype]).await {
         return;
     }
     let port = common::twin().await;
@@ -144,6 +145,31 @@ async fn real_tools_run_sandboxed_against_the_twin_and_yield_leads_only() {
     assert!(r.leads.iter().any(|l| l.kind == LeadKind::Secret && l.target.contains("config.env")), "{:?}", r.leads);
     assert!(!serde_json::to_string(&r).unwrap().contains("AKIAQWERTYUIOPASDFGH"), "the secret never leaves the parser");
     assert_eq!((r.allowed, r.blocked), (0, 0), "no network at all");
+
+    // grype (C0): offline, with the vulnerability database baked in at build time; a lockfile pinning an old
+    // lodash gives dependency leads, never findings.
+    let deps = std::env::temp_dir().join(format!("vf-fabric-real-deps-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&deps);
+    std::fs::create_dir_all(&deps).unwrap();
+    std::fs::write(
+        deps.join("package-lock.json"),
+        r#"{"name":"app","version":"1.0.0","lockfileVersion":3,"requires":true,"packages":{"":{"name":"app","version":"1.0.0","dependencies":{"lodash":"4.17.15"}},"node_modules/lodash":{"version":"4.17.15","resolved":"https://registry.npmjs.org/lodash/-/lodash-4.17.15.tgz","integrity":"sha512-8xOcRHvCjnocdS5cpwXQXVzmmh5e5+saE2QGoeQmbKmRS6J3VQppPOIt0MnmE+4xlZoumy0GPG0D0MVIQbNA1A=="}}}"#,
+    )
+    .unwrap();
+    let a = args(&[("source", vec![json!(deps.to_str().unwrap())])]);
+    let mut o = opts();
+    o.input = grype.input(&a).unwrap();
+    let (l, _) = ledger("grype");
+    let r = vf_fabric::run(&grype, grype.argv(&a, &scope).unwrap(), scope.clone(), l, &o).await.unwrap();
+    let ids: Vec<&str> = r.leads.iter().map(|l| l.summary.as_str()).collect();
+    eprintln!("grype: exit {:?}, {} leads {:?}", r.exit, r.leads.len(), ids);
+    assert_eq!(r.exit, Some(0), "{}", r.stderr);
+    assert!(
+        r.leads.iter().any(|l| l.summary.contains("GHSA-35jh-r3h4-6jhm") || l.summary.contains("CVE-2021-23337")),
+        "{ids:?}"
+    );
+    assert_eq!((r.allowed, r.blocked), (0, 0), "no network at all");
+    let _ = std::fs::remove_dir_all(&deps);
 
     assert_eq!(hits.load(Ordering::SeqCst), 0, "nothing outside the scope was ever reached");
     let _ = std::fs::remove_dir_all(&src);

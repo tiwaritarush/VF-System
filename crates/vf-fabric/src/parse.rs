@@ -211,7 +211,11 @@ pub fn parse(format: &str, tool: &str, stdout: &[u8]) -> (Vec<Lead>, usize) {
                             s(&loc, &["physicalLocation", "artifactLocation", "uri"]),
                             s(&loc, &["physicalLocation", "region", "startLine"])
                         );
-                        leads.push(lead(tool, Some(rule), LeadKind::CodeIssue, target, s(res, &["message", "text"])));
+                        // Name the rule (an advisory id for scanners like grype) in the summary too.
+                        let msg = s(res, &["message", "text"]);
+                        let summary =
+                            if rule.is_empty() || msg.contains(&rule) { msg } else { format!("{rule}: {msg}") };
+                        leads.push(lead(tool, Some(rule), LeadKind::CodeIssue, target, summary));
                     }
                 }
             }

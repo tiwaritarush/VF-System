@@ -236,6 +236,10 @@ enum FabricCmd {
         /// never part of the image; verification stays on.
         #[arg(long)]
         ca_bundle: Option<PathBuf>,
+        /// An HTTP(S) proxy the fetching steps use (http://host:port). A loopback proxy builds with the
+        /// host's network.
+        #[arg(long)]
+        proxy: Option<String>,
     },
     /// The kill switch: stop a run's containers now (or every fabric container with --all).
     Kill {
@@ -351,10 +355,11 @@ fn fabric(cmd: FabricCmd) -> Result<String, Fail> {
             ));
             Ok(out)
         }
-        FabricCmd::Build { manifest, yes, ca_bundle } => {
+        FabricCmd::Build { manifest, yes, ca_bundle, proxy } => {
             let m = vf_fabric::Manifest::load(&read(&manifest)?)
                 .map_err(|e| Fail(format!("{}: {e}", manifest.display()), 1))?;
-            let argv = vf_fabric::build_command_with_ca(&m, ca_bundle.as_deref()).map_err(|e| Fail(e, 1))?;
+            let net = vf_fabric::BuildNetwork { ca: ca_bundle.as_deref(), proxy: proxy.as_deref() };
+            let argv = vf_fabric::build_command_with(&m, &net).map_err(|e| Fail(e, 1))?;
             let shown = argv
                 .iter()
                 .map(|a| if a.contains(' ') { format!("'{a}'") } else { a.clone() })

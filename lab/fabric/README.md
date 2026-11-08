@@ -65,15 +65,16 @@ Building third-party code is the operator's decision. To build one:
 vf fabric build lab/fabric/catalog/katana.tool.toml
 ```
 
-This prints the `docker build` command (recipe, pinned repository and commit, build arguments). Add `--yes` to run it. Behind a TLS-inspecting proxy, add `--ca-bundle <file>`: the bundle is mounted as a build secret for the fetching steps, it never becomes part of the image, and verification stays on.
+This prints the `docker build` command (recipe, pinned repository and commit, build arguments). Add `--yes` to run it. Behind a TLS-inspecting proxy, add `--ca-bundle <file>`: the bundle is mounted as a build secret for the fetching steps, it never becomes part of the image, and verification stays on. Where builds must go through a proxy, add `--proxy http://host:port`: it's passed as Docker's predefined proxy arguments (never in the image history), a loopback proxy builds with the host's network, and Debian-based recipes switch apt to the HTTPS mirror verified against the CA bundle.
 
 **Status (2026-11-08, with the operator's go-ahead):**
 
 | State | Tools |
 |---|---|
-| Built from their pinned commits | httpx, katana, subfinder, gau, gitleaks, trufflehog, nuclei, trivy, osv-scanner, feroxbuster, ffuf, x8 |
-| Run in the sandbox against the twin lab (`crates/vf-fabric/tests/real_tools.rs`, `VF_FABRIC_REAL=1`) | httpx, katana, ffuf, gitleaks |
-| Not built here | grype: its database host `grype.anchore.io` isn't in this environment's allowlist. testssl: apt mirrors don't resolve inside this environment's build containers |
+| Built from their pinned commits | all 14: httpx, katana, subfinder, gau, gitleaks, trufflehog, nuclei, trivy, osv-scanner, feroxbuster, ffuf, x8, grype, testssl |
+| Run in the sandbox (`crates/vf-fabric/tests/real_tools.rs`, `VF_FABRIC_REAL=1`) | httpx, katana, ffuf against the twin lab; gitleaks and grype offline |
+| Rebuild pending | trivy, osv-scanner, nuclei: their baked-in data is now copied readable for the nonroot user; the rebuild waits on Docker Hub's rate limit |
+| Not run yet | testssl needs a TLS target and DNS egress (it resolves names itself) |
 
 Until a tool has been run against the twin lab in the sandbox, treat its flags as unverified: a wrong flag fails the run, and can't widen what the tool reaches.
 

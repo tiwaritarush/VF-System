@@ -21,5 +21,5 @@ RUN --mount=type=secret,id=vf_ca,required=false if [ -s /run/secrets/vf_ca ]; th
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/tool /tool
-COPY --from=build /templates /nuclei-templates
+COPY --from=build --chmod=0555 /templates /nuclei-templates
 ENTRYPOINT ["/tool"]
