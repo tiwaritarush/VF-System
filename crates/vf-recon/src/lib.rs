@@ -173,6 +173,17 @@ pub struct Recon<'a, A: Approver + ?Sized> {
     requests: u32,
     /// robots.txt `Disallow` prefixes, per origin.
     disallow: BTreeMap<String, Vec<String>>,
+    /// Every response since the caller last drained it: for the Supervisor's health and loop checks.
+    pub observed: Vec<Observed>,
+}
+
+/// One request recon made, as the Supervisor sees it.
+#[derive(Debug, Clone, Serialize)]
+pub struct Observed {
+    pub url: String,
+    pub principal: String,
+    pub status: u16,
+    pub millis: u64,
 }
 
 fn json_keys(v: &Value, depth: u32, out: &mut BTreeSet<String>) {
@@ -204,7 +215,24 @@ impl<'a, A: Approver + ?Sized> Recon<'a, A> {
         let graph = store.graph()?;
         let requests = store.get("requests")?.and_then(|r| r.parse().ok()).unwrap_or(0);
         let disallow = store.get("disallow")?.and_then(|d| serde_json::from_str(&d).ok()).unwrap_or_default();
-        Ok(Self { kernel, client, ledger, approver, store, graph, opts, scope, requests, disallow })
+        Ok(Self {
+            kernel,
+            client,
+            ledger,
+            approver,
+            store,
+            graph,
+            opts,
+            scope,
+            requests,
+            disallow,
+            observed: Vec::new(),
+        })
+    }
+
+    /// Requests this recon store has made so far (all runs).
+    pub fn store_requests(&self) -> u32 {
+        self.requests
     }
 
     fn note(&mut self, v: Value) -> Result<(), ReconError> {
@@ -250,7 +278,8 @@ impl<'a, A: Approver + ?Sized> Recon<'a, A> {
         Ok(())
     }
 
-    async fn fetch(&mut self, url: &Url, principal: &str) -> Option<vf_http::Exchange> {
+    /// One kernel-armed, ledgered GET (the budget applies).
+    pub async fn fetch(&mut self, url: &Url, principal: &str) -> Option<vf_http::Exchange> {
         if self.requests >= self.opts.max_requests {
             return None;
         }
@@ -266,7 +295,16 @@ impl<'a, A: Approver + ?Sized> Recon<'a, A> {
         };
         self.requests += 1;
         let _ = self.ledger.append(LedgerKind::Request, json!({"source": "recon", "method": "GET", "url": url.as_str(), "principal": principal, "kernel_seq": armed.seq()}));
-        match self.client.send(&armed).await {
+        let started = std::time::Instant::now();
+        let sent = self.client.send(&armed).await;
+        let millis = started.elapsed().as_millis() as u64;
+        self.observed.push(Observed {
+            url: url.to_string(),
+            principal: principal.into(),
+            status: sent.as_ref().map(|x| x.status).unwrap_or(0),
+            millis,
+        });
+        match sent {
             Ok(x) => {
                 let _ = self.ledger.append(LedgerKind::Response, json!({"source": "recon", "status": x.status, "length": x.bytes.len(), "sha256": hex::encode(Sha256::digest(&x.bytes))}));
                 Some(x)

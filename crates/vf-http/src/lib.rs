@@ -386,6 +386,11 @@ impl Client {
         self.sessions.clear();
     }
 
+    /// Can a request go out as `principal` right now (a vault credential, or a live session)?
+    pub fn has_credential(&self, principal: &str) -> bool {
+        matches!(self.credential_for(principal), Ok(Some(_)))
+    }
+
     fn credential_for(&self, principal: &str) -> Result<Option<Credential>, HttpError> {
         if principal == "anonymous" {
             return Ok(None);

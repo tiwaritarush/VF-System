@@ -2553,6 +2553,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "vf-coverage"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "hex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "tokio",
+ "toml",
+ "twinlab",
+ "url",
+ "vf-core",
+ "vf-http",
+ "vf-infra",
+ "vf-ledger",
+ "vf-policy",
+ "vf-rank",
+ "vf-recon",
+ "vf-session",
+ "vf-supervisor",
+]
+
+[[package]]
 name = "vf-exec"
 version = "0.1.0"
 dependencies = [
@@ -2834,6 +2861,14 @@ dependencies = [
  "vf-http",
  "vf-ledger",
  "vf-policy",
+]
+
+[[package]]
+name = "vf-supervisor"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
 ]
 
 [[package]]

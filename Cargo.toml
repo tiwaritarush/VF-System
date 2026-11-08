@@ -30,6 +30,8 @@ vf-browser = { path = "crates/vf-browser" }
 vf-fabric = { path = "crates/vf-fabric" }
 vf-recon = { path = "crates/vf-recon" }
 vf-rank = { path = "crates/vf-rank" }
+vf-supervisor = { path = "crates/vf-supervisor" }
+vf-coverage = { path = "crates/vf-coverage" }
 twinlab = { path = "lab/twinlab" }
 
 serde = { version = "1.0", features = ["derive"] }
