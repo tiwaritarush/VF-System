@@ -1,0 +1,114 @@
+# OWASP Juice Shop v20.3.0 (built from its pinned commit by lab/compose.yaml), in Docker on :3000.
+# Juice Shop has no fixed twin: precision comes from refutation and the gates (README).
+# Users have no organizations, so each user is modeled as its own tenant. juiceshop.sh fills the @...@
+# attributes (ids Juice Shop gives our accounts when it starts) before signing.
+format = "vf.scope/1"
+
+[scope]
+id = "juiceshop"
+environment = "lab"
+program = "OWASP Juice Shop v20.3.0 (github.com/juice-shop/juice-shop @ aa81d67), local"
+valid_from = "2026-01-01T00:00:00Z"
+valid_until = "2027-12-31T23:59:59Z"
+
+[scope.authorization]
+document = "lab/thirdparty/juiceshop/README.md"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+granted_by = "lab owner"
+
+[[scope.in]]
+url = "http://127.0.0.1:3000/"
+
+# Juice Shop's challenge machinery and its websocket, not the app under test.
+[[scope.out]]
+url = "http://127.0.0.1:3000/socket.io/"
+
+[[scope.out]]
+url = "http://127.0.0.1:3000/api/Challenges/"
+
+[[scope.out]]
+url = "http://127.0.0.1:3000/snippets/"
+
+[policy]
+allow_classes = ["C0", "C1", "C2"]
+# GETs that write: a password change, the continue codes that restore challenge progress.
+unsafe_get = [
+  "http://127.0.0.1:3000/rest/user/change-password",
+  "http://127.0.0.1:3000/rest/repeat-notification",
+  "http://127.0.0.1:3000/rest/continue-code",
+]
+
+[limits]
+requests_per_second = 20
+max_requests = 20000
+
+[roles]
+order = ["admin", "accounting", "deluxe", "customer"]
+
+[[principal]]
+name = "anonymous"
+tenant = "none"
+role = "anonymous"
+attacker_roles = ["anonymous"]
+auth = { kind = "none" }
+lineage = { created_by = "operator", authority = "anonymous" }
+
+[[principal]]
+name = "alice"
+tenant = "alice"
+role = "customer"
+attacker_roles = ["other_tenant", "victim"]
+auth = { kind = "bearer", vault_ref = "vf://juiceshop/alice", login = "juiceshop" }
+lineage = { created_by = "self_signup", authority = "customer" }
+attributes = { email = "vf-alice@juice.test", user_id = "@ALICE_USER_ID@", basket_id = "@ALICE_BASKET_ID@" }
+
+[[principal]]
+name = "bob"
+tenant = "bob"
+role = "customer"
+attacker_roles = ["other_tenant", "victim"]
+auth = { kind = "bearer", vault_ref = "vf://juiceshop/bob", login = "juiceshop" }
+lineage = { created_by = "self_signup", authority = "customer" }
+attributes = { email = "vf-bob@juice.test", user_id = "@BOB_USER_ID@", basket_id = "@BOB_BASKET_ID@" }
+
+# The shop's operator: Juice Shop's own seeded administrator (its published lab credentials).
+[[principal]]
+name = "admin"
+tenant = "shop"
+role = "admin"
+attacker_roles = ["victim"]
+auth = { kind = "bearer", vault_ref = "vf://juiceshop/admin", login = "juiceshop" }
+lineage = { created_by = "operator", authority = "admin" }
+attributes = { email = "admin@juice-sh.op" }
+
+[[account]]
+tenant = "alice"
+plan = "default"
+
+[[account]]
+tenant = "bob"
+plan = "default"
+
+[[account]]
+tenant = "shop"
+plan = "default"
+
+[[door]]
+id = "api"
+resource = "api"
+kind = "rest"
+base = "http://127.0.0.1:3000"
+
+# Session Keeper: Juice Shop's own login.
+[[login]]
+id = "juiceshop"
+door = "api"
+method = "POST"
+path = "/rest/user/login"
+json = { email = "{login.username}", password = "{login.password}" }
+token = "$.authentication.token"
+
+# Juice Shop's API documentation is its swagger.yml (the B2B order API only): reviewed, and it allows none
+# of the behaviors the tests claim.
+[documentation]
+reviewed = ["Juice Shop swagger.yml @ v20.3.0"]

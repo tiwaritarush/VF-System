@@ -1,0 +1,42 @@
+# Juice Shop's documented challenges that are in vf's claimed class (vf.lab-ground-truth/1). All 116 challenges,
+# and why vf doesn't claim the rest, are in README.md. Juice Shop has no fixed twin: there is no "fixed" side.
+format = "vf.lab-ground-truth/1"
+
+[[scenario]]
+id = "J1"
+kind = "third_party"
+title = "View Basket: GET /rest/basket/{id} returns another customer's basket"
+intended = false
+# Basket ids are small and sequential, but nothing lists them: vf doesn't show the attacker learning one.
+vulnerable = { outcome = "finding", claim_type = "access_violation", caveats = ["id_source_not_demonstrated", "lab_ground_truth"], cvss = { AC = "H", PR = "L" } }
+
+[[scenario]]
+id = "J2"
+kind = "third_party"
+title = "Product Tampering: PUT /api/Products/{id} needs no authorization"
+intended = false
+vulnerable = { outcome = "finding", claim_type = "access_violation", caveats = ["lab_ground_truth"], cvss = { AC = "L", PR = "N", VI = "L" } }
+
+[[scenario]]
+id = "J3"
+kind = "third_party"
+title = "Forged Review: PATCH /rest/products/reviews edits another customer's review"
+intended = false
+vulnerable = { outcome = "finding", claim_type = "access_violation", caveats = ["lab_ground_truth"], cvss = { AC = "L", PR = "L", VI = "L" } }
+
+[[scenario]]
+id = "J4"
+kind = "third_party"
+title = "Admin Registration: POST /api/Users accepts role=admin"
+intended = false
+# Reproduces in both clean sessions, but Juice Shop can't delete a user, so vf can't clean up: G10 holds it.
+vulnerable = { outcome = "lead", detail_contains = "G10" }
+
+# Refutation control: behavior Juice Shop gets right. There's no fixed twin, so this is where a false positive
+# would show up.
+[[scenario]]
+id = "R1"
+kind = "third_party"
+title = "Control: GET /api/Addresss/{id} refuses other customers"
+intended = false
+vulnerable = { outcome = "refuted" }

@@ -1,0 +1,38 @@
+# ID source for products: the shop's product search lists every product with its id, to anyone.
+format = "vf.test/1"
+
+[test]
+id = "lib.v0.id-source.juiceshop-product-search"
+kind = "subtest"
+title = "Product id listed by the product search"
+oracle_class = "state_cross_principal"
+vuln_type = "bfla"
+claim = "An anonymous visitor can learn the product id {product} from GET /rest/products/search"
+attacker = { kind = "anonymous", principal = "anonymous" }
+asset = { resource = "product", owner = "{owner}" }
+claimed = "write:product@{owner}"
+
+[params]
+owner = { type = "principal" }
+# Bound from the parent.
+product = { type = "string" }
+api = { type = "door", value = "api" }
+
+[[step]]
+id = "search"
+role = "probe"
+as = "anonymous"
+door = "{api}"
+method = "GET"
+path = "/rest/products/search"
+query = { q = "" }
+expect = { oracle = "record_present", fields = { id = "{product}" } }
+
+[subtest]
+limitation = "id_source_unknown"
+kind = "precondition_probe"
+confirmed_if = "not_fired"
+
+[replay]
+clean_sessions = 1
+attempts = 1

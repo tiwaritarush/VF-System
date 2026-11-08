@@ -265,13 +265,24 @@ fn negative_control(refused: Option<String>, q: &str, stricter: &Door) -> (Strin
 /// The lattice as Markdown: per object, principal × door, `✓` allowed, `·` denied; read cells list the fields
 /// seen. Contradictions and leads follow.
 pub fn markdown(m: &Model, a: &Analysis, scope: &ScopeFile) -> String {
+    let coverage = if m.gaps.is_empty() {
+        "every cell the usage implies".to_string()
+    } else {
+        format!("every cell the usage implies except {} gap(s), listed below", m.gaps.len())
+    };
     let mut s = format!(
-        "## Access Lattice\n\n{} cells tested ({} requests), every cell the usage implies. {} contradictions, {} cross-principal flows without one (leads).\n",
+        "## Access Lattice\n\n{} cells tested ({} requests), {coverage}. {} contradictions, {} cross-principal flows without one (leads).\n",
         a.cells,
         m.requests,
         a.candidates.len(),
         a.leads.len()
     );
+    if !m.gaps.is_empty() {
+        s.push_str("\n**Not tested**\n\n");
+        for g in &m.gaps {
+            s.push_str(&format!("- {g}\n"));
+        }
+    }
     for o in m.objects.values() {
         // A collection belongs in this object's table only if its owner sees the object there.
         let relevant = |c: &Cell| {

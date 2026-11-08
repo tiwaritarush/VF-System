@@ -1,0 +1,39 @@
+# ID source for reviews: a product's review list shows every review with its id, to anyone.
+format = "vf.test/1"
+
+[test]
+id = "lib.v0.id-source.juiceshop-product-reviews"
+kind = "subtest"
+title = "Review id listed with the product's reviews"
+oracle_class = "state_cross_principal"
+vuln_type = "bola"
+claim = "{attacker} can learn the review id {review_id} from GET /rest/products/{product}/reviews"
+attacker = { kind = "other_tenant", principal = "{attacker}" }
+asset = { resource = "review", owner = "{owner}" }
+claimed = "write:review@{owner}"
+
+[params]
+owner = { type = "principal" }
+attacker = { type = "principal" }
+# Bound from the parent's parameters and captures.
+product = { type = "string" }
+review_id = { type = "string" }
+api = { type = "door", value = "api" }
+
+[[step]]
+id = "reviews"
+role = "probe"
+as = "{attacker}"
+door = "{api}"
+method = "GET"
+path = "/rest/products/{product}/reviews"
+expect = { oracle = "value_present", value = "{review_id}" }
+
+[subtest]
+limitation = "id_source_unknown"
+kind = "precondition_probe"
+confirmed_if = "not_fired"
+
+[replay]
+clean_sessions = 1
+attempts = 1

@@ -1,0 +1,24 @@
+format = "vf.lab-suite/1"
+
+[[case]]
+scenario = "J1"
+test = "j1-view-basket.vft.toml"
+
+[[case]]
+scenario = "J2"
+test = "j2-product-tampering.vft.toml"
+subtests = ["sub-id-source-product-search.vft.toml"]
+
+[[case]]
+scenario = "J3"
+test = "j3-forged-review.vft.toml"
+subtests = ["sub-id-source-product-reviews.vft.toml"]
+
+[[case]]
+scenario = "J4"
+test = "j4-admin-registration.vft.toml"
+
+# Refutation control: Juice Shop enforces this, so vf must refute it.
+[[case]]
+scenario = "R1"
+test = "r1-address-read-refused.vft.toml"

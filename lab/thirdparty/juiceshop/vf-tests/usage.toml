@@ -1,0 +1,153 @@
+# Benign usage of Juice Shop: what each of our two customers does with their own things, as a person would
+# record it through the proxy. No attacks and no knowledge of Juice Shop's challenges. `juiceshop.sh discover`
+# fills each customer's own basket id (@...@) and runs `vf discover` on it.
+format = "vf.usage/1"
+
+# alice: saves an address and a card, files a complaint, puts something in her basket.
+[[action]]
+as = "alice"
+door = "api"
+method = "POST"
+path = "/api/Addresss"
+json = { fullName = "*", mobileNum = 5550000001, zipCode = "10001", streetAddress = "*", city = "*", state = "NY", country = "US" }
+creates = { name = "addr_a", resource = "address", id = "$.data.id" }
+
+[[action]]
+as = "alice"
+door = "api"
+method = "GET"
+path = "/api/Addresss/{addr_a}"
+
+[[action]]
+as = "alice"
+door = "api"
+method = "GET"
+path = "/api/Addresss"
+
+[[action]]
+as = "alice"
+door = "api"
+method = "POST"
+path = "/api/Cards"
+json = { fullName = "*", cardNum = 4111111111111111, expMonth = 12, expYear = 2090 }
+creates = { name = "card_a", resource = "card", id = "$.data.id" }
+
+[[action]]
+as = "alice"
+door = "api"
+method = "GET"
+path = "/api/Cards/{card_a}"
+
+[[action]]
+as = "alice"
+door = "api"
+method = "GET"
+path = "/api/Cards"
+
+[[action]]
+as = "alice"
+door = "api"
+method = "POST"
+path = "/api/Complaints"
+json = { message = "*" }
+creates = { name = "cmp_a", resource = "complaint", id = "$.data.id" }
+
+[[action]]
+as = "alice"
+door = "api"
+method = "GET"
+path = "/api/Complaints"
+
+[[action]]
+as = "alice"
+door = "api"
+method = "POST"
+path = "/api/BasketItems"
+json = { ProductId = 2, BasketId = "@ALICE_BASKET_ID@", quantity = 1 }
+creates = { name = "item_a", resource = "basket_item", id = "$.data.id" }
+
+[[action]]
+as = "alice"
+door = "api"
+method = "GET"
+path = "/api/BasketItems/{item_a}"
+
+[[action]]
+as = "alice"
+door = "api"
+method = "GET"
+path = "/rest/basket/@ALICE_BASKET_ID@"
+
+# bob does the same with his.
+[[action]]
+as = "bob"
+door = "api"
+method = "POST"
+path = "/api/Addresss"
+json = { fullName = "*", mobileNum = 5550000002, zipCode = "10002", streetAddress = "*", city = "*", state = "NY", country = "US" }
+creates = { name = "addr_b", resource = "address", id = "$.data.id" }
+
+[[action]]
+as = "bob"
+door = "api"
+method = "GET"
+path = "/api/Addresss/{addr_b}"
+
+[[action]]
+as = "bob"
+door = "api"
+method = "POST"
+path = "/api/Cards"
+json = { fullName = "*", cardNum = 4111111111111111, expMonth = 11, expYear = 2091 }
+creates = { name = "card_b", resource = "card", id = "$.data.id" }
+
+[[action]]
+as = "bob"
+door = "api"
+method = "GET"
+path = "/api/Cards/{card_b}"
+
+[[action]]
+as = "bob"
+door = "api"
+method = "POST"
+path = "/api/Complaints"
+json = { message = "*" }
+creates = { name = "cmp_b", resource = "complaint", id = "$.data.id" }
+
+[[action]]
+as = "bob"
+door = "api"
+method = "GET"
+path = "/api/Complaints"
+
+# Everyone cleans up after themselves (run last). Complaints can't be deleted.
+[[action]]
+as = "alice"
+door = "api"
+method = "DELETE"
+path = "/api/Addresss/{addr_a}"
+
+[[action]]
+as = "alice"
+door = "api"
+method = "DELETE"
+path = "/api/Cards/{card_a}"
+
+[[action]]
+as = "alice"
+door = "api"
+method = "DELETE"
+path = "/api/BasketItems/{item_a}"
+
+[[action]]
+as = "bob"
+door = "api"
+method = "DELETE"
+path = "/api/Addresss/{addr_b}"
+
+[[action]]
+as = "bob"
+door = "api"
+method = "DELETE"
+path = "/api/Cards/{card_b}"

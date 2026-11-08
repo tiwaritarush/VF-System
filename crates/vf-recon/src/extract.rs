@@ -153,6 +153,15 @@ fn ident(expr: &str) -> String {
     if clean.is_empty() { "value".into() } else { clean }
 }
 
+/// `{hostServer}/rest/basket/{t}` → `/rest/basket/{t}`: a value the code fills in right before the first `/`
+/// is the origin it calls (`${this.hostServer}/…`, `${baseUrl}/…`), not part of the path.
+fn strip_origin(p: String) -> String {
+    match (p.starts_with('{'), p.find("}/")) {
+        (true, Some(i)) if !p[1..i].contains(['{', '}', '/']) => p[i + 1..].to_string(),
+        _ => p,
+    }
+}
+
 fn looks_like_path(s: &str) -> bool {
     (s.starts_with('/') && s.len() > 1 && !s.starts_with("//") && !s.contains(' ') && !s.contains('\n'))
         || s.starts_with("http://")
@@ -193,12 +202,19 @@ pub fn js(body: &str) -> Vec<Found> {
     static FETCH: OnceLock<Regex> = OnceLock::new();
     static ES: OnceLock<Regex> = OnceLock::new();
     static STR: OnceLock<Regex> = OnceLock::new();
+    static CLIENT: OnceLock<Regex> = OnceLock::new();
     let konst = re(&CONST, r#"(?m)\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*("[^"\n]*"|'[^'\n]*')\s*;"#);
     // A wrapper call: name("METHOD", <path expr>[, <body>])
     let call = re(&CALL, r#"\b[A-Za-z_$][\w$]*\(\s*["'](GET|POST|PUT|PATCH|DELETE|HEAD)["']\s*,\s*"#);
     let fetch = re(&FETCH, r#"\bfetch\(\s*"#);
     let es = re(&ES, r#"\bnew\s+EventSource\(\s*"#);
-    let string = re(&STR, r#""(/[A-Za-z0-9_\-./{}]+|https?://[^"\s]+)"|'(/[A-Za-z0-9_\-./{}]+|https?://[^'\s]+)'"#);
+    // An HTTP client's method call: `this.http.get(…)`, `axios.post(…)`, `api.delete(…)`.
+    let client = re(&CLIENT, r#"\.(get|post|put|patch|delete|head)\(\s*"#);
+    // Quoted strings, including template literals with nothing filled in (`` `/api/Cards` ``).
+    let string = re(
+        &STR,
+        r#""(/[A-Za-z0-9_\-./{}]+|https?://[^"\s]+)"|'(/[A-Za-z0-9_\-./{}]+|https?://[^'\s]+)'|`(/[A-Za-z0-9_\-./]+|https?://[^`\s$]+)`"#,
+    );
     let consts: BTreeMap<String, String> =
         konst.captures_iter(body).map(|c| (c[1].to_string(), c[2][1..c[2].len() - 1].to_string())).collect();
 
@@ -227,13 +243,39 @@ pub fn js(body: &str) -> Vec<Found> {
         }
         (rest[..end].trim().to_string(), end)
     };
+    // Assignments of a path prefix (`host=this.hostServer+`/rest/products``, `this.base = API + "/v2"`), by
+    // position: a call reads `this.host` from the nearest one before it, which in a minified bundle is its own
+    // class's field.
+    static ASSIGN: OnceLock<Regex> = OnceLock::new();
+    let assign = re(&ASSIGN, r"(?:\bthis\.|[;{}\s,(])([A-Za-z_$][\w$]*)\s*=");
+    let mut prefixes: Vec<(usize, String, String)> = Vec::new();
+    for m in assign.captures_iter(body) {
+        let end = m.get(0).map(|g| g.end()).unwrap_or(0);
+        if matches!(body[end..].chars().next(), Some('=' | '>')) {
+            continue; // `==`, `=>`
+        }
+        let rest = &body[end..];
+        let stmt = &rest[..rest.find([';', '\n']).unwrap_or(rest.len())];
+        let (expr, _) = take_expr(stmt);
+        if let Some(v) = eval(&expr, &consts).filter(|v| looks_like_path(&strip_origin(v.clone()))) {
+            prefixes.push((end, m[1].to_string(), v));
+        }
+    }
+    let scoped = |at: usize| -> BTreeMap<String, String> {
+        let mut c = consts.clone();
+        for (_, name, v) in prefixes.iter().take_while(|(off, ..)| *off < at) {
+            c.insert(format!("this.{name}"), v.clone());
+            c.insert(name.clone(), v.clone());
+        }
+        c
+    };
     let mut out = Vec::new();
     // Byte ranges of the path expressions already read, so their string pieces aren't read again as routes.
     let mut used: Vec<(usize, usize)> = Vec::new();
     for m in call.captures_iter(body) {
         let start = m.get(0).map(|g| g.end()).unwrap_or(0);
         let (expr, len) = take_expr(&body[start..]);
-        if let Some(path) = eval(&expr, &consts).filter(|p| looks_like_path(p)) {
+        if let Some(path) = eval(&expr, &scoped(start)).map(strip_origin).filter(|p| looks_like_path(p)) {
             let mut f = found(&path, &m[1], How::JsCall);
             let after = &body[start + len..];
             if let Some(rest) = after.strip_prefix(',') {
@@ -243,12 +285,31 @@ pub fn js(body: &str) -> Vec<Found> {
             out.push(f);
         }
     }
+    for m in client.captures_iter(body) {
+        let start = m.get(0).map(|g| g.end()).unwrap_or(0);
+        if used.iter().any(|(a, b)| start >= *a && start < *b) {
+            continue;
+        }
+        let (expr, len) = take_expr(&body[start..]);
+        // Only a path: `form.get('email')` and `map.get(key)` aren't calls to the server.
+        let Some(path) = eval(&expr, &scoped(start)).map(strip_origin).filter(|p| looks_like_path(p)) else {
+            continue;
+        };
+        let mut f = found(&path, &m[1], How::JsCall);
+        if let Some(rest) = body[start + len..].strip_prefix(',') {
+            f.fields = object_keys(rest);
+        }
+        used.push((start, start + len));
+        out.push(f);
+    }
     static METHOD: OnceLock<Regex> = OnceLock::new();
     let method_re = re(&METHOD, r#"method\s*:\s*["']([A-Za-z]+)["']"#);
     for (rx, how) in [(fetch, How::JsCall), (es, How::Stream)] {
         for m in rx.find_iter(body) {
             let (expr, len) = take_expr(&body[m.end()..]);
-            let Some(path) = eval(&expr, &consts).filter(|p| looks_like_path(p)) else { continue };
+            let Some(path) = eval(&expr, &scoped(m.end())).map(strip_origin).filter(|p| looks_like_path(p)) else {
+                continue;
+            };
             used.push((m.end(), m.end() + len));
             // fetch(url, { method: "…" }): only this call's own options; an EventSource is always a GET.
             let method = match how {
@@ -264,7 +325,7 @@ pub fn js(body: &str) -> Vec<Found> {
     }
     // Strings that are paths or URLs with no call site (a constant used elsewhere, a host).
     for c in string.captures_iter(body) {
-        let Some(g) = c.get(1).or(c.get(2)) else { continue };
+        let Some(g) = c.get(1).or(c.get(2)).or(c.get(3)) else { continue };
         let s = g.as_str();
         if used.iter().any(|(a, b)| g.start() >= *a && g.end() <= *b)
             || consts.values().any(|v| v == s && !s.starts_with("http"))
@@ -377,6 +438,36 @@ mod tests {
         let keys = js(src).into_iter().find(|f| f.target == "/api/v1/keys").unwrap();
         assert_eq!(keys.fields, ["name", "role", "role_id", "scopes"].map(String::from).into());
         assert!(!got.iter().any(|(t, _, _)| t == "/api/v1"), "a constant isn't an endpoint by itself");
+    }
+
+    #[test]
+    fn angular_http_client_calls_and_template_literals() {
+        // Shapes from Juice Shop's production bundle: each service class has its own `host` field.
+        let src = r#"getAll(){return this.http.get(`${this.hostServer}/api/Addresss`).pipe(X(t=>t.data))}
+            get(t){return this.http.get(`${this.hostServer}/rest/basket/${t}`)}
+            save(t,i){return this.http.put(`${this.hostServer}/api/Products/${t}`,{description:i})}
+            remove(t){return this.http.delete(this.hostServer+"/api/Cards/"+t)}
+            n=`/api/Complaints`; email=this.form.get('email'); v=cache.get(key);
+            class R{hostServer=L.hostServer;host=this.hostServer+`/rest/products`;get(t){return this.http.get(`${this.host}/${t}/reviews`)}
+              patch(t){return this.http.patch(`${this.host}/reviews`,t)}}
+            class T{hostServer=L.hostServer;host=this.hostServer+`/rest/track-order`;find(t){return this.http.get(`${this.host}/${t}`)}}"#;
+        let got = js_endpoints(src);
+        for want in [
+            ("/api/Addresss", "GET", How::JsCall),
+            ("/rest/basket/{t}", "GET", How::JsCall),
+            ("/api/Products/{t}", "PUT", How::JsCall),
+            ("/api/Cards/{t}", "DELETE", How::JsCall),
+            ("/api/Complaints", "GET", How::JsString),
+            ("/rest/products/{t}/reviews", "GET", How::JsCall),
+            ("/rest/products/reviews", "PATCH", How::JsCall),
+            ("/rest/track-order/{t}", "GET", How::JsCall),
+        ] {
+            assert!(got.contains(&(want.0.to_string(), want.1.to_string(), want.2)), "{want:?} in {got:#?}");
+        }
+        let put = js(src).into_iter().find(|f| f.method == "PUT").unwrap();
+        assert_eq!(put.fields, ["description"].map(String::from).into());
+        assert!(!got.iter().any(|(t, ..)| t.contains("email") || t.contains("key")), "{got:#?}");
+        assert_eq!(strip_origin("{a}{b}/x".into()), "{a}{b}/x", "only a single leading value is an origin");
     }
 
     fn js_endpoints(body: &str) -> Vec<(String, String, How)> {

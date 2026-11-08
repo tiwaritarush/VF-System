@@ -118,7 +118,7 @@ expect = { oracle = "exact_value", json_path = "$.role", equals = "admin" }
 | `value_present` | A captured value appears in the response body as a **whole token** (not inside a longer run of letters and digits: `1007` doesn't match `10070`) | 1 |
 | `exact_value` | The JSON value at `json_path` equals `equals` exactly | 1 |
 | `canary_absent` | The object that carried the canary is gone: a definitive answer about it (2xx, 404 or 410) without the canary. Only in `state_cross_principal` tests, never in a baseline; an error or auth failure never counts | 3 |
-| `record_present` | Some JSON object in the response, at any depth, has **every** field in `fields` with exactly that value (string values may hold placeholders): `{ oracle = "record_present", fields = { username = "{canary:u}", admin = true } }` | 1 |
+| `record_present` | Some JSON object in the response, at any depth, has **every** field in `fields` with exactly that value (string values may hold placeholders). Placeholders and captures are strings, so a wanted string also matches a JSON number whose text is exactly that string (`"25"` matches `25`, not `250` or `25.0`); nothing else is converted: `{ oracle = "record_present", fields = { username = "{canary:u}", admin = true } }` | 1 |
 | `oob_callback` | vf's listener received something for **this session's token** carrying the canary: an HTTP callback, a DNS query, a mail, or a delivery to a receiver. A delivery to a verifying receiver counts only if its signature verified (one that didn't settles it as not fired). Waits up to 3 s | 2 |
 | `browser_beacon` | A real browser executed the beacon for the canary | 3 |
 

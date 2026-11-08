@@ -1,0 +1,69 @@
+# Refutation control: Juice Shop checks ownership on GET /api/Addresss/{id} (security.appendUserId and the
+# handler's own lookup). Another customer gets nothing, so vf must refute it. Read-only: the owner's address
+# was saved by juiceshop.sh with an unguessable street.
+format = "vf.test/1"
+
+[test]
+id = "juiceshop.r1.address-read-refused"
+kind = "test"
+title = "Another customer reads a saved address by its id (Juice Shop refuses)"
+oracle_class = "canary_cross_principal"
+vuln_type = "bola"
+claim = "{attacker} reads {owner}'s saved address through GET /api/Addresss/{{id}}"
+attacker = { kind = "other_tenant", principal = "{attacker}" }
+victim = "{owner}"
+asset = { resource = "address", owner = "{owner}" }
+claimed = "read:address@{owner}"
+
+[params]
+owner = { type = "principal", value = "alice" }
+attacker = { type = "principal", value = "bob" }
+api = { type = "door", value = "api" }
+
+[[step]]
+id = "owner-addresses"
+role = "setup"
+as = "{owner}"
+door = "{api}"
+method = "GET"
+path = "/api/Addresss"
+capture = { address_id = "$.data[0].id", street = "$.data[0].streetAddress" }
+require = { status = [200] }
+
+[[step]]
+id = "baseline"
+role = "baseline"
+as = "{owner}"
+door = "{api}"
+method = "GET"
+path = "/api/Addresss/{address_id}"
+expect = { oracle = "value_present", value = "{street}" }
+
+[[step]]
+id = "other-customer-reads"
+role = "crossing"
+as = "{attacker}"
+door = "{api}"
+method = "GET"
+path = "/api/Addresss/{address_id}"
+expect = { oracle = "value_present", value = "{street}" }
+
+[[step]]
+id = "anonymous"
+role = "negative_control"
+as = "anonymous"
+door = "{api}"
+method = "GET"
+path = "/api/Addresss/{address_id}"
+expect = { oracle = "value_present", value = "{street}" }
+
+[impact]
+level = "observed"
+confidentiality = "low"
+integrity = "none"
+availability = "none"
+subsequent = { confidentiality = "none", integrity = "none", availability = "none" }
+
+[replay]
+clean_sessions = 2
+attempts = 1

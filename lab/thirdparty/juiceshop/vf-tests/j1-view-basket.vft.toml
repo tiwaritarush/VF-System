@@ -1,0 +1,58 @@
+# Juice Shop "View Basket" (basketAccessChallenge): GET /rest/basket/{id} returns any user's basket.
+# Read-only: the owner's basket holds the item juiceshop.sh put in it.
+format = "vf.test/1"
+
+[test]
+id = "juiceshop.j1.view-basket"
+kind = "test"
+title = "Another customer reads a basket by its id"
+oracle_class = "canary_cross_principal"
+vuln_type = "bola"
+claim = "{attacker} reads {owner}'s shopping basket through GET /rest/basket/{{id}}"
+attacker = { kind = "other_tenant", principal = "{attacker}" }
+victim = "{owner}"
+asset = { resource = "basket", owner = "{owner}" }
+claimed = "read:basket@{owner}"
+
+[params]
+owner = { type = "principal", value = "alice" }
+attacker = { type = "principal", value = "bob" }
+api = { type = "door", value = "api" }
+
+[[step]]
+id = "baseline"
+role = "baseline"
+as = "{owner}"
+door = "{api}"
+method = "GET"
+path = "/rest/basket/{owner.basket_id}"
+expect = { oracle = "record_present", fields = { id = "{owner.basket_id}", UserId = "{owner.user_id}" } }
+
+[[step]]
+id = "other-customer-reads"
+role = "crossing"
+as = "{attacker}"
+door = "{api}"
+method = "GET"
+path = "/rest/basket/{owner.basket_id}"
+expect = { oracle = "record_present", fields = { id = "{owner.basket_id}", UserId = "{owner.user_id}" } }
+
+[[step]]
+id = "anonymous"
+role = "negative_control"
+as = "anonymous"
+door = "{api}"
+method = "GET"
+path = "/rest/basket/{owner.basket_id}"
+expect = { oracle = "record_present", fields = { id = "{owner.basket_id}", UserId = "{owner.user_id}" } }
+
+[impact]
+level = "observed"
+confidentiality = "low"
+integrity = "none"
+availability = "none"
+subsequent = { confidentiality = "none", integrity = "none", availability = "none" }
+
+[replay]
+clean_sessions = 2
+attempts = 1

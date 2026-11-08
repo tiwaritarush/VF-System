@@ -37,6 +37,9 @@ use crate::usage::{Action, PLANT, UsageFile};
 pub enum DiscoverError {
     #[error("{0}")]
     Stop(String),
+    /// The app answered a create without the object's id (it refused to make it).
+    #[error("{0}")]
+    NoId(String),
     #[error("ledger: {0}")]
     Ledger(#[from] vf_ledger::LedgerError),
 }
@@ -143,6 +146,8 @@ pub struct Model {
     pub cells: Vec<Cell>,
     pub requests: u32,
     pub principals: Vec<String>,
+    /// Cells discovery couldn't test, and why (e.g. the app refused a sacrificial copy).
+    pub gaps: Vec<String>,
 }
 
 /// `(url, response headers, response body)` of each request a page made.
@@ -331,7 +336,9 @@ impl<'a> Discovery<'a> {
                 Value::String(s) => s,
                 other => other.to_string(),
             });
-        let Some(id) = id else { return stop(format!("creating {as_name}: no id at {} (status {})", c.id, x.status)) };
+        let Some(id) = id else {
+            return Err(DiscoverError::NoId(format!("creating {as_name}: no id at {} (status {})", c.id, x.status)));
+        };
         let obj = Object {
             name: as_name.into(),
             resource: c.resource.clone(),
@@ -498,7 +505,16 @@ impl<'a> Discovery<'a> {
                         continue;
                     }
                     let copy_name = format!("{name}~{}~{k}", d.door);
-                    let copy = self.create(u, creator, &o.updates, &copy_name, &mut m.objects).await?;
+                    let copy = match self.create(u, creator, &o.updates, &copy_name, &mut m.objects).await {
+                        Ok(copy) => copy,
+                        // The app won't make another one (a uniqueness rule, say): this door gets no delete
+                        // cells, which can only mean fewer candidates. Recorded, never guessed.
+                        Err(DiscoverError::NoId(why)) => {
+                            m.gaps.push(format!("no delete cells for {name} through {:?} {}: {why}", d.method, d.path));
+                            break;
+                        }
+                        Err(e) => return Err(e),
+                    };
                     let mut view = m.objects.clone();
                     view.insert(name.clone(), copy.clone());
                     let path = Self::resolve(&d.path, &view);
@@ -558,10 +574,36 @@ fn door_of(scope: &ScopeFile, url: &str) -> Option<Door> {
     Some(Door { door: d.id.clone(), method: Method::Get, path })
 }
 
+/// Whether a response shows the object's id. A distinctive id (8+ characters, not all digits: a UUID, a
+/// random key) counts anywhere as a whole token. A short or numeric id (`6`, `1042`) would match counts,
+/// prices and phone numbers, so it counts only as the value of a JSON field named like an id (`id`,
+/// `BasketId`, `order_id`).
+fn id_in(body: &str, id: &str) -> bool {
+    if id.len() >= 8 && !id.chars().all(|c| c.is_ascii_digit()) {
+        return !vf_oracle::find_token(body, id).is_empty();
+    }
+    fn walk(v: &Value, id: &str) -> bool {
+        match v {
+            Value::Object(o) => o.iter().any(|(k, x)| {
+                let named = k.to_ascii_lowercase().ends_with("id");
+                let same = match x {
+                    Value::String(s) => s == id,
+                    Value::Number(n) => n.to_string() == id,
+                    _ => false,
+                };
+                (named && same) || walk(x, id)
+            }),
+            Value::Array(a) => a.iter().any(|x| walk(x, id)),
+            _ => false,
+        }
+    }
+    serde_json::from_str::<Value>(body).is_ok_and(|v| walk(&v, id))
+}
+
 fn read_text(q: &str, o: &Object, d: &Door, body: &str, status: u16, ledger_ref: String) -> Cell {
     let fields: BTreeSet<String> =
         o.canaries.iter().filter(|(_, c)| body.contains(c.as_str())).map(|(f, _)| f.clone()).collect();
-    let id_visible = !vf_oracle::find_token(body, &o.id).is_empty();
+    let id_visible = id_in(body, &o.id);
     let allowed = if o.canaries.is_empty() { id_visible } else { !fields.is_empty() };
     Cell {
         principal: q.into(),
@@ -574,5 +616,28 @@ fn read_text(q: &str, o: &Object, d: &Door, body: &str, status: u16, ledger_ref:
         status,
         ledger_ref,
         channel: Channel::Http,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::id_in;
+
+    #[test]
+    fn a_short_id_counts_only_as_an_id_field() {
+        // Juice Shop: basket item 10 isn't "visible" in an address list that merely contains the number 10.
+        assert!(!id_in(r#"{"data":[{"id":3,"mobileNum":10,"zipCode":"10"}]}"#, "10"));
+        assert!(!id_in("<li>10 items</li>", "10"));
+        assert!(id_in(r#"{"data":{"id":10,"ProductId":1}}"#, "10"));
+        assert!(id_in(r#"{"data":[{"BasketItem":{"BasketId":"6"}}]}"#, "6"));
+        assert!(id_in(r#"{"orders":[{"order_id":1042}]}"#, "1042"));
+    }
+
+    #[test]
+    fn a_distinctive_id_counts_anywhere() {
+        let uuid = "b81e2a12-4a31-422d-93f1-37d79f326b6d";
+        assert!(id_in(&format!(r#"{{"author":{{"vehicleid":"{uuid}"}}}}"#), uuid));
+        assert!(id_in(&format!("<a href=\"/v/{uuid}\">car</a>"), uuid));
+        assert!(!id_in(&format!("{uuid}0"), uuid), "a whole token only");
     }
 }

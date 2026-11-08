@@ -182,10 +182,21 @@ pub fn evaluate(expect: &Expect, resp: &Response, b: &Bindings) -> Result<Observ
     }
 }
 
+/// A wanted value matches a field exactly, or, for a wanted string (placeholders and captures are always
+/// strings), a JSON number whose text is exactly that string: `"25"` matches `25`, never `25.0` or `250`.
+fn same(want: &Value, got: &Value) -> bool {
+    match (want, got) {
+        (Value::String(s), Value::Number(n)) => n.to_string() == *s,
+        _ => want == got,
+    }
+}
+
 /// Any object at any depth whose fields include every `(key, value)` in `want`.
 fn has_record(v: &Value, want: &serde_json::Map<String, Value>) -> bool {
     match v {
-        Value::Object(o) => want.iter().all(|(k, w)| o.get(k) == Some(w)) || o.values().any(|x| has_record(x, want)),
+        Value::Object(o) => {
+            want.iter().all(|(k, w)| o.get(k).is_some_and(|g| same(w, g))) || o.values().any(|x| has_record(x, want))
+        }
         Value::Array(a) => a.iter().any(|x| has_record(x, want)),
         _ => false,
     }
@@ -268,6 +279,24 @@ mod tests {
         let split = r#"{"users":[{"username":"1007","admin":false},{"username":"x","admin":true}]}"#;
         assert!(evaluate(&e, &resp(200, hit), &b).unwrap().fired);
         assert!(!evaluate(&e, &resp(200, split), &b).unwrap().fired, "fields must be in the same record");
+    }
+
+    #[test]
+    fn record_present_matches_a_numeric_id_by_its_exact_text() {
+        let b = bindings(); // invoice_id = "1007"
+        let mut fields = BTreeMap::new();
+        fields.insert("id".to_string(), json!("{invoice_id}"));
+        let e = Expect::RecordPresent { fields };
+        assert!(evaluate(&e, &resp(200, r#"{"data":{"id":1007}}"#), &b).unwrap().fired);
+        assert!(evaluate(&e, &resp(200, r#"{"data":{"id":"1007"}}"#), &b).unwrap().fired);
+        for miss in [r#"{"data":{"id":10070}}"#, r#"{"data":{"id":1007.5}}"#, r#"{"data":{"id":[1007]}}"#] {
+            assert!(!evaluate(&e, &resp(200, miss), &b).unwrap().fired, "{miss}");
+        }
+        // Only a wanted string bends to a number, never the other way round.
+        let mut fields = BTreeMap::new();
+        fields.insert("id".to_string(), json!(1007));
+        let e = Expect::RecordPresent { fields };
+        assert!(!evaluate(&e, &resp(200, r#"{"id":"1007"}"#), &b).unwrap().fired);
     }
 
     #[test]
