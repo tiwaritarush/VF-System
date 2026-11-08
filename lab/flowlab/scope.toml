@@ -1,0 +1,121 @@
+# Scope for the flow lab (lab/flowlab): multi-step flows for Workflow Model Learning.
+# Written for the vulnerable twin on :8095 (scope id flowlab-vuln); the tests substitute port and id.
+format = "vf.scope/1"
+
+[scope]
+id = "flowlab-vuln"
+environment = "lab"
+program = "vf flow lab (local)"
+valid_from = "2026-01-01T00:00:00Z"
+valid_until = "2027-12-31T23:59:59Z"
+
+[scope.authorization]
+document = "lab/README.md"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+granted_by = "lab owner"
+
+[[scope.in]]
+url = "http://127.0.0.1:8095/"
+
+[policy]
+allow_classes = ["C0", "C1", "C2"]
+writes = "per_action_approval"
+rating_scale = ["cvss4"]
+
+# Model learning sends many short queries to a local lab; pacing at a real program's rate would only
+# slow the lab down.
+[limits]
+requests_per_second = 5000
+max_requests = 200000
+halt_on_error_rate = 0.2
+max_arming_hours = 8
+
+[roles]
+order = ["owner", "member"]
+
+[[principal]]
+name = "anonymous"
+tenant = "none"
+role = "anonymous"
+attacker_roles = ["anonymous"]
+auth = { kind = "none" }
+lineage = { created_by = "operator", authority = "anonymous" }
+
+[[principal]]
+name = "merchant"
+tenant = "shop"
+role = "owner"
+attacker_roles = ["victim"]
+auth = { kind = "bearer", vault_ref = "vf://flowlab-vuln/merchant" }
+lineage = { created_by = "operator", authority = "owner" }
+attributes = { username = "merchant" }
+
+[[principal]]
+name = "alice"
+tenant = "c-alice"
+role = "member"
+attacker_roles = ["low_privilege_member"]
+auth = { kind = "bearer", vault_ref = "vf://flowlab-vuln/alice" }
+lineage = { created_by = "self_signup", authority = "member" }
+attributes = { username = "alice" }
+
+[[principal]]
+name = "bob"
+tenant = "c-bob"
+role = "member"
+attacker_roles = ["other_tenant", "low_privilege_member"]
+auth = { kind = "bearer", vault_ref = "vf://flowlab-vuln/bob" }
+lineage = { created_by = "self_signup", authority = "member" }
+attributes = { username = "bob" }
+
+[[principal]]
+name = "olivia"
+tenant = "acme"
+role = "owner"
+attacker_roles = ["victim"]
+auth = { kind = "bearer", vault_ref = "vf://flowlab-vuln/olivia" }
+lineage = { created_by = "self_signup", authority = "owner" }
+attributes = { username = "olivia" }
+
+[[principal]]
+name = "carol"
+tenant = "c-carol"
+role = "member"
+attacker_roles = ["low_privilege_member"]
+auth = { kind = "bearer", vault_ref = "vf://flowlab-vuln/carol" }
+lineage = { created_by = "self_signup", authority = "member" }
+attributes = { username = "carol" }
+
+[[account]]
+tenant = "shop"
+plan = "free"
+features_source = "operator"
+
+[[account]]
+tenant = "acme"
+plan = "free"
+features_source = "operator"
+
+[[account]]
+tenant = "c-alice"
+plan = "free"
+features_source = "operator"
+
+[[account]]
+tenant = "c-bob"
+plan = "free"
+features_source = "operator"
+
+[[account]]
+tenant = "c-carol"
+plan = "free"
+features_source = "operator"
+
+[[door]]
+id = "flow-api"
+resource = "order"
+kind = "rest"
+base = "http://127.0.0.1:8095/api"
+
+[documentation]
+reviewed = ["http://127.0.0.1:8095/app"]

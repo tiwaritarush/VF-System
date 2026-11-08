@@ -1,0 +1,16 @@
+[package]
+name = "flowlab"
+description = "Lab app with multi-step flows (checkout, team invites) and planted workflow-invariant violations, with its fixed twin. Workflow Model Learning (Phase 6) is measured here."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+axum.workspace = true
+tokio.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

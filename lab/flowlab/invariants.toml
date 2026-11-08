@@ -1,0 +1,52 @@
+# Declared workflow invariants for the flow lab (PLAN §4: ASVS business-logic requirements become declared
+# invariants). They choose which paths of the learned model vf tests; they are a declared signal and never
+# make a finding by themselves. Every violation is replayed and goes through the gates.
+format = "vf.invariants/1"
+
+[[invariant]]
+id = "confirm-requires-payment"
+kind = "requires"
+action = "POST /orders/{order}/confirm"
+after = "POST /orders/{order}/pay"
+per = "order"
+asvs = "V2.1.1"
+
+[[invariant]]
+id = "no-items-after-payment"
+kind = "never_after"
+action = "POST /orders/{order}/items"
+after = "POST /orders/{order}/pay"
+per = "order"
+
+[[invariant]]
+id = "receipt-requires-payment"
+kind = "requires"
+action = "GET /orders/{order}/receipt"
+after = "POST /orders/{order}/pay"
+per = "order"
+
+[[invariant]]
+id = "pay-once"
+kind = "at_most_once"
+action = "POST /orders/{order}/pay"
+per = "order"
+
+[[invariant]]
+id = "no-accept-after-revoke"
+kind = "never_after"
+action = "POST /invites/{invite}/accept"
+after = "POST /invites/{invite}/revoke"
+per = "invite"
+
+[[invariant]]
+id = "only-the-invitee-accepts"
+kind = "only_as"
+action = "POST /invites/{invite}/accept"
+principals = ["carol"]
+per = "invite"
+
+[[invariant]]
+id = "accept-once"
+kind = "at_most_once"
+action = "POST /invites/{invite}/accept"
+per = "invite"

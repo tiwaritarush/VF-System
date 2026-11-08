@@ -56,6 +56,8 @@ Credentials can live in the **OS keychain** (`vf vault put | import | check | rm
 
 **It learns the app's rules.** Policy Learning picks the requests that best split the candidate authorization rules and prints the one that fits: "A principal can read an invoice when the object is in its tenant." On the twin lab it found every cross-tenant read the full principal × object matrix shows, using 7 requests instead of 56 ([spec](docs/specs/policy-learning.md)).
 
+**It learns the app's flows.** Workflow learning turns captured walkthroughs into an alphabet and tries each step as other users too. It learns the flow as a state machine with L# and searches the machine for paths that break declared invariants: confirm without paying, accept a revoked invite, accept someone else's invite. Each path is replayed live and decided by the same gates as everything else. On the flow lab it flags the four planted violations and nothing else ([spec](docs/specs/workflow-learning.md)).
+
 **On a third-party app too:** [VAmPI](lab/thirdparty/vampi/README.md), a vulnerable API someone else wrote, has a `vulnerable=1/0` switch, so it's a twin pair vf didn't design. Its vulnerable instance gives exactly its three documented bugs as findings (BOLA at AC:L, admin registration at PR:N, another user's password at VC:H/VI:H); its fixed instance gives 0.
 
 **Phase 2's exit checks hold on the twin lab:** a second party reproduces every finding with their own accounts (11/11, 0/11 on the fixed twin); an excluded type is never reported (T4); severity never exceeds evidence (impact must be exercised to count, sub-tests that didn't run only ever lower it); every report opens with claim, principal, caveat and decision.
@@ -94,11 +96,12 @@ crates/
   vf-search   local-first search; private-program details never leave the machine
   vf-intent   Intent Mining: what the app's own UI offers each principal; declared statements from docs
   vf-method   the Method Engine: plans by learned value, receding-horizon execution, fixed-order baseline
-  vf-learn    Policy Learning: the app's authorization rule as a readable learned model, by active experiments
+  vf-learn    Policy Learning (authorization rules by active experiments) and Workflow Learning (L# state machines, invariants)
 lab/
   twinlab     twin app: --variant vulnerable | fixed; vf-tests/ is the exit-gate suite
   noteslab    a second, distinct lab app with its fixed twin (techniques must verify on two apps)
   genlab      generated lab apps from a seed, with planted flaws and fixed twins (training and held-out)
+  flowlab     multi-step flows (checkout, team invites) with planted workflow-invariant violations and a fixed twin
   fabric      vf-probe (a tool built here, to prove the sandbox) and the pinned tool catalog
   lab.sh      one-command lab, prepare (signed scopes + vault), exit-gate
 docs/         plan, flowcharts, specs, ADRs

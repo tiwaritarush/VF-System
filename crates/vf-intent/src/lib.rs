@@ -56,6 +56,10 @@ pub struct Offered {
     pub actions: BTreeMap<String, BTreeSet<String>>,
     /// Object ids the UI names.
     pub objects: BTreeSet<String>,
+    /// State-changing action → the objects the UI offers it on (a form whose target names the object). A UI
+    /// that renders actions per object, in the object's current state, says which steps of a flow are open.
+    #[serde(default)]
+    pub on: BTreeMap<String, BTreeSet<String>>,
 }
 
 fn re(cell: &'static OnceLock<Regex>, p: &str) -> &'static Regex {
@@ -100,7 +104,14 @@ pub fn parse(html: &str) -> Offered {
         }
         let method = data_method.unwrap_or(method);
         let fields: BTreeSet<String> = field.captures_iter(&c[2]).map(|f| f[1].to_string()).collect();
-        o.actions.entry(action(&method, &target)).or_default().extend(fields);
+        let act = action(&method, &target);
+        o.actions.entry(act.clone()).or_default().extend(fields);
+        if !matches!(method.as_str(), "GET" | "HEAD") {
+            let path = Url::parse(&target).map(|u| u.path().to_string()).unwrap_or_else(|_| target.clone());
+            for seg in path.split(['/', '?', '&', '=']).filter(|s| is_value(s)) {
+                o.on.entry(act.clone()).or_default().insert(seg.to_string());
+            }
+        }
         note_objects(&target, &mut o);
     }
     o
@@ -151,6 +162,25 @@ impl UiPolicy {
             }
         }
         let act = action(method, path);
+        // Workflow state: the attacker's own UI offers this action on other objects but not on this one,
+        // which it does show. The UI renders each object's actions in its current state, so the step isn't
+        // open for this object now.
+        if !matches!(method.to_ascii_uppercase().as_str(), "GET" | "HEAD")
+            && let Some(on) = mine.on.get(&act)
+        {
+            for seg in path.split(['/', '?', '&', '=']).filter(|s| is_value(s) && mine.objects.contains(*s)) {
+                if !on.contains(seg)
+                    && let Some(other) = on.iter().find(|o| o.as_str() != seg)
+                {
+                    return Some(Judgment {
+                        offered: false,
+                        why: format!(
+                            "the UI offers {attacker} {act} on {other} but not on {seg}, which it shows in its current state"
+                        ),
+                    });
+                }
+            }
+        }
         // Offering a read of *an* object isn't offering this one: a path naming an object the attacker's UI
         // doesn't show gets no "offered" from the action alone.
         let names_unshown_object = path.split(['/', '?', '&', '=']).any(|s| is_value(s) && !mine.objects.contains(s));
@@ -231,6 +261,9 @@ pub async fn mine_principals<A: Approver + ?Sized>(
                     offered.actions.entry(k).or_default().extend(f);
                 }
                 offered.objects.extend(o.objects);
+                for (k, objs) in o.on {
+                    offered.on.entry(k).or_default().extend(objs);
+                }
             }
         }
         policy.by_principal.insert(p.name.clone(), offered);
@@ -313,6 +346,20 @@ mod tests {
         // No one's UI has it: the UI says nothing.
         assert_eq!(j("A_member", None, "GET", "/api/v1/webhooks", &[]), None);
         assert_eq!(action("DELETE", "/api/v1/projects/prj_a1"), "DELETE /api/projects/{}");
+    }
+
+    #[test]
+    fn a_ui_that_renders_actions_per_object_says_which_flow_steps_are_open() {
+        // ord_s2 is paid (confirm offered); ord_7 is a cart (only pay offered on it).
+        let alice = r#"<a href="/api/orders/ord_s2">2</a><form method="post" action="/api/orders/ord_s2/confirm"></form>
+            <a href="/api/orders/ord_7">7</a><form method="post" action="/api/orders/ord_7/pay"></form>"#;
+        let p = UiPolicy { pages: vec![], by_principal: [("alice".to_string(), parse(alice))].into() };
+        let j = |path: &str| p.judge("alice", None, "POST", path, &BTreeSet::new());
+        let skip = j("/api/orders/ord_7/confirm").unwrap();
+        assert!(!skip.offered, "confirm isn't open on the cart");
+        assert!(skip.why.contains("on ord_s2 but not on ord_7"), "{}", skip.why);
+        assert_eq!(j("/api/orders/ord_s2/confirm").map(|j| j.offered), Some(true));
+        assert_eq!(j("/api/orders/ord_7/pay").map(|j| j.offered), Some(true));
     }
 
     #[test]

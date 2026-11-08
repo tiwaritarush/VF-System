@@ -138,6 +138,15 @@ The working checklist against [PLAN.md §8](PLAN.md). Every item is either **don
 | **Exit: a readable learned policy** | done | v2 "A principal can read an invoice when the object is in its tenant."; v1 "… when it's signed in."; on the fixed twin the doors agree |
 | Contradictions as campaign plays, Flow Graph relations as atoms, write/delete actions, Brain rule priors | open | spec "Not yet" |
 
-## Phase 6 onward
+## Phase 6: Workflow Model Learning ([spec](specs/workflow-learning.md))
 
-Tracked here as it starts: 6 (workflow learning).
+| Item | State | Verified by |
+|---|---|---|
+| `vf-learn::workflow`: alphabet from captured traffic (route templates, binding parameters, other-principal variants), reads dropped only by experiment, abstract outputs, a clean slate per query | done | unit tests; `workflow_flowlab.rs` |
+| L# (observation tree, basis and frontier, promotion / extension / separation, conformance testing, binary-search counterexample processing) | done | unit test on a toy checkout; independent random-walk check on both lab flows |
+| Declared invariants (`requires`, `never_after`, `at_most_once`, `only_as`) checked by search on the model; shortest violation replayed twice and turned into a vf test | done | `workflow_flowlab.rs` |
+| UI intent per object and state (`Offered.on`): "the UI offers this step on other objects, not on this one" | done | `vf-intent` unit test; the twin-lab gates unchanged |
+| `lab/flowlab`: checkout and team invites, four planted violations, a by-design refund path, fixed twin | done | `workflow_flowlab.rs` |
+| **Exit: learns the lab's checkout and invite flows** | done | 12 / 5 states on the vulnerable twin, 8 / 5 on the fixed twin; 150 random words agree with each model |
+| **Exit: flags planted invariant violations only** | done | exactly the four planted violations, each a gated finding; three holding invariants and the refund path not flagged; nothing on the fixed twin |
+| Alphabet from bus/HAR in the CLI, mined invariants, register automata, Brain-chosen alphabets | open | spec "Not yet" |

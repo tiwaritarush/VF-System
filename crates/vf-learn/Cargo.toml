@@ -9,17 +9,24 @@ publish.workspace = true
 
 [dependencies]
 serde.workspace = true
-
-[dev-dependencies]
+serde_json.workspace = true
+toml.workspace = true
+url.workspace = true
+chrono.workspace = true
 vf-core.workspace = true
 vf-policy.workspace = true
 vf-http.workspace = true
+vf-ledger.workspace = true
+vf-intent.workspace = true
+
+[dev-dependencies]
 twinlab.workspace = true
+flowlab.workspace = true
+vf-exec.workspace = true
+vf-brain.workspace = true
+vf-verify.workspace = true
 axum.workspace = true
 tokio.workspace = true
-chrono.workspace = true
-url.workspace = true
-serde_json.workspace = true
 
 [lints]
 workspace = true
