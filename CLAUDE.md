@@ -2,8 +2,13 @@
 
 A Rust verifier for **authorized** security testing: default-deny, every finding a signed, re-runnable proof.
 
-**Start here:** `docs/HANDOFF.md` (everything the previous session knew: setup, commands, state, gotchas,
-next steps), then `docs/STATUS.md` (done/open, each with the test that proves it) and `docs/PLAN.md`.
+**Start here:** `docs/AGENT_GUIDE.md`: the rules, which files need the owner's say-so, this machine's
+workflow (everything runs in WSL), the commands with their expected results, and step-by-step tasks. Then
+`docs/HANDOFF.md` for the section a task points to, `docs/STATUS.md` (done/open, each with the test that
+proves it) and `docs/PLAN.md` (why).
+
+**Before changing gates, oracles, the kernel, the proxy's credential rules, discovery's contradiction rules or
+intent judgments, stop and ask the owner** (`docs/AGENT_GUIDE.md` §2 lists the files).
 
 ## Rules
 
