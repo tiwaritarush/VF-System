@@ -296,9 +296,10 @@ Shop harnesses, measured; `lab/thirdparty/*/README.md`). What those runs showed 
      held because vf can't undo them: the DSL can't send a multipart body (re-upload a video), and Juice Shop
      can't delete a user. Treating a harness-level reset as verified cleanup would change G10: the owner's
      call, not a fix.
-   - **Recon on crAPI:** its bundle joins service prefixes to relative paths at run time
-     (`"identity/"` + `"api/v2/…"`); the JS reader doesn't pair them, so recon finds no crAPI API. Recon
-     from a recorded session (Traffic Bus / HAR) is the other way in.
+   - ~~Recon on crAPI~~ **done** (2026-11-11): the JS reader pairs short service prefixes with relative
+     `api/…` paths, so crAPI recon went from 28 assets and no API to 129 assets in 270 requests, with
+     `/identity/api/v2/vehicle/vehicles` and `/workshop/api/shop/orders/all` ranked. Wrong-service pairs stay
+     as `AuthRequired` candidates because the gateway answers `401` before it can `404` (crAPI README, Recon).
    - **SSRF (crAPI C11):** needs vf's listener reachable from crAPI's Docker network (`[infrastructure]`
      bound on the bridge).
    - **A campaign with no hand-written tests** isn't a CLI yet: `vf campaign` runs queued tests; recon,
@@ -353,8 +354,8 @@ Shop harnesses, measured; `lab/thirdparty/*/README.md`). What those runs showed 
 The first local session's prompt (rebuild the tools; crAPI and Juice Shop harnesses) is done. A next one:
 
 ```
-Read docs/HANDOFF.md (§3a for this machine), then docs/STATUS.md. Continue §9.1 with crAPI recon (its
-bundle joins service prefixes to relative paths), then UI intent from interactions. Prove each on the twin lab (no
+Read docs/HANDOFF.md (§3a for this machine), then docs/STATUS.md. Continue §9.1 with UI intent from
+interactions (crAPI's recon gap is closed). Prove each on the twin lab (no
 change to its results) and on crAPI and Juice Shop (lab/thirdparty/*); report what it finds and misses.
 Fix what breaks without loosening the gates. Commit and push to claude/loving-gates-66kwx2.
 ```

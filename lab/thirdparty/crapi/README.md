@@ -62,7 +62,9 @@ Running it found three bugs in vf, fixed: a generated test id longer than the DS
 
 ### Recon
 
-`vf recon`: 28 assets, all of them the single-page app's routes and static files; **no API endpoint**. crAPI's bundle builds every API URL at run time from a service prefix (`"identity/"`, `"workshop/"`, `"community/"`) and a relative path (`"api/v2/vehicle/vehicles"`), and vf's JS reader only collects absolute paths. crAPI serves no OpenAPI document. Recon needs a recorded session (Traffic Bus / HAR) here, or a reader that pairs prefixes with relative paths.
+`vf recon` (2026-11-11): **129 assets in 270 requests**, where it used to find 28 assets and **no API endpoint**. The JS reader now pairs the bundle's short service prefixes (`"identity/"`, `"workshop/"`, `"community/"`) with its relative `api/…` paths, so `/identity/api/v2/vehicle/vehicles` and `/workshop/api/shop/orders/all` are among the ranked APIs (`200` as alice and bob, `401` anonymous). crAPI serves no OpenAPI document, so the bundle is the only source.
+
+The pairing is deliberately unselective: every prefix with every path. crAPI's gateway answers an unknown path on a service with `401` before it decides the route doesn't exist (`/identity/api/shop/orders/all`: `401` anonymous, `404` as alice), so wrong-service pairs stay in the graph as `AuthRequired` candidates, and one ties for the top rank with the real `/workshop/api/shop/orders/all`. Only 7 of the 71 API assets answer a signed-in `GET` with `2xx`; the rest are those wrong-service refusals plus endpoints that accept only another method. Each cost one request: they are candidates, not verified endpoints.
 
 ### Seen by hand, not by vf
 

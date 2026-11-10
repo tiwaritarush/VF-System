@@ -334,6 +334,23 @@ pub fn js(body: &str) -> Vec<Found> {
         }
         out.push(found(s, "GET", How::JsString));
     }
+    // A bundle that joins URLs at run time from a short service prefix (`og="identity/"`) and a relative path
+    // (`GET_USER:"api/v2/user/dashboard"`): pair every prefix with every path. Recon checks each against the
+    // scope and budget, so a wrong pair costs one GET and becomes nothing. Only when both kinds appear.
+    static PREFIX: OnceLock<Regex> = OnceLock::new();
+    static RELPATH: OnceLock<Regex> = OnceLock::new();
+    let prefix = re(&PREFIX, r#"["']([a-z]+/)["']"#);
+    let relpath = re(&RELPATH, r#"["'](api/[A-Za-z0-9_./-]+)["']"#);
+    let services: BTreeSet<String> =
+        prefix.captures_iter(body).map(|c| c[1].to_string()).filter(|s| s.len() <= 24).collect();
+    let rel: BTreeSet<String> = relpath.captures_iter(body).map(|c| c[1].to_string()).collect();
+    if !services.is_empty() && !rel.is_empty() {
+        for service in &services {
+            for path in &rel {
+                out.push(found(&format!("/{service}{path}"), "GET", How::JsString));
+            }
+        }
+    }
     out.sort();
     out.dedup();
     out
@@ -472,6 +489,26 @@ mod tests {
 
     fn js_endpoints(body: &str) -> Vec<(String, String, How)> {
         js(body).into_iter().map(|f| (f.target, f.method, f.how)).collect()
+    }
+
+    #[test]
+    fn service_prefixes_and_relative_api_paths_are_paired() {
+        // crAPI's bundle: minified prefix variables next to object-literal relative paths.
+        let src = r#"og="identity/",ig="workshop/",lg="community/";
+            const api={GET_USER:"api/v2/user/dashboard",GET_VEHICLES:"api/v2/vehicle/vehicles",
+            ORDERS:"api/shop/orders/all"};"#;
+        let got = js_endpoints(src);
+        for want in [
+            ("/identity/api/v2/vehicle/vehicles", "GET", How::JsString),
+            ("/workshop/api/shop/orders/all", "GET", How::JsString),
+            ("/community/api/v2/user/dashboard", "GET", How::JsString),
+        ] {
+            assert!(got.contains(&(want.0.to_string(), want.1.to_string(), want.2)), "{want:?} in {got:#?}");
+        }
+        // One kind alone is not enough to imagine a URL.
+        for only in ["const a = 'identity/';", "const b = 'api/v2/x';"] {
+            assert!(js(only).iter().all(|f| f.how != How::JsString), "{only}: {got:#?}");
+        }
     }
 
     #[test]
