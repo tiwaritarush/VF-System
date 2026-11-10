@@ -18,6 +18,8 @@ thiserror.workspace = true
 regex = "1"
 reqwest.workspace = true
 tokio.workspace = true
+quick-xml = "0.41.0"
+zip = { version = "7.3.0", default-features = false, features = ["deflate-flate2", "deflate-flate2-zlib-rs"] }
 
 [lints]
 workspace = true

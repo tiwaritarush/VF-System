@@ -6,6 +6,7 @@ An offline, versioned mirror of public security knowledge, linked into one graph
 
 `vf kb sync --to <dir> [--ghsa <path>]... [--cve <id>]... [--osv <id>]...` fetches each source from its publisher and writes `SOURCES.sha256`:
 - from GitHub: OWASP, NIST's OSCAL content, CISA's KEV repository, the GitHub Advisory Database, and the CVE Program's CVE List;
+- from MITRE: the CWE catalog (published as a zip; `sync` unpacks its XML) and the CAPEC catalog (XML);
 - for each `--cve`: its NVD record from NIST's NVD API (paced to NVD's keyless limit of 5 requests per 30 seconds), and its score from FIRST's EPSS API;
 - for each `--osv`: its record from OSV.dev's API.
 
@@ -15,6 +16,8 @@ Downloads are data; nothing fetched is run.
 
 | Path in the source directory | Source | Gives |
 |---|---|---|
+| `mitre-cwe/*.xml` | MITRE CWE XML | weaknesses, their names and descriptions, and the CWE-1000 parent link |
+| `mitre-capec/*.xml` | MITRE CAPEC XML | attack patterns, their descriptions and related CWEs |
 | `owasp-top10-2021/*.md` | OWASP Top 10 2021 pages | categories and their "List of Mapped CWEs" (with CWE names) |
 | `owasp-api-top10-2023/*.md` | OWASP API Security Top 10 2023 pages | categories and the CWEs each page references |
 | `owasp-asvs-4.0.3.json` | OWASP ASVS 4.0.3 | requirements, levels, their CWE numbers |
@@ -38,7 +41,7 @@ Storage is SQLite, with an FTS5 full-text index over every record (`vf kb search
 
 | Tag | How |
 |---|---|
-| CWE | **vf-authored**, from the test's vulnerability type and its evidence: `bola` → CWE-639, `bfla` → CWE-285, `broken_access_control` → CWE-863, `privilege_escalation` → CWE-269 + CWE-285, `mass_assignment` → CWE-915, `sensitive_data_exposure` → CWE-200 (+ CWE-522 when a credential canary was obtained), `user_enumeration` → CWE-204. An unknown type gets no CWE: no guessing from text |
+| CWE | **vf-authored**, from the test's vulnerability type and its evidence: `bola` → CWE-639, `bfla` → CWE-285, `broken_access_control` → CWE-863, `privilege_escalation` → CWE-269 + CWE-285, `mass_assignment` → CWE-915, `sensitive_data_exposure` → CWE-200 (+ CWE-522 when a credential canary was obtained), `user_enumeration` → CWE-204. An unknown type gets no CWE: no guessing from text. Names, and the parent links used when a framework maps nothing to a CWE, come from the snapshot's MITRE CWE XML |
 | OWASP Top 10 2021, API Top 10 2023, ASVS 4.0.3 | the **publishers' own** CWE lists in the snapshot. If a framework maps nothing to the CWE, its nearest parent in MITRE's CWE-1000 view is tried, and the tag says so (`via CWE-285 (parent of CWE-863, CWE hierarchy)`). Direct mappings are listed first |
 | WSTG | **vf-authored**, from the vulnerability type (`bola` → WSTG-ATHZ-04, WSTG-APIT-02, …) |
 | NIST SP 800-53 | **vf-authored**, from the CWE (access control → AC-3, privilege → AC-6, credentials → IA-5, input → SI-10, errors → SI-11) |
@@ -62,6 +65,6 @@ An exposure has its own type with no path to a finding, and its own report secti
 
 ## 5. Not in this version
 
-- MITRE CWE and CAPEC XML: their publisher's hosts aren't reachable from the build environment. CWE names come from the OWASP pages that list them; the few CWE parent links classification needs are transcribed ([ADR 0006](../adr/0006-knowledge-base.md)).
+- CAPEC patterns are stored and searchable, but classification doesn't map findings to CAPEC yet.
 - NVD CPE matching covers the products vf fingerprints (a vf-authored `vendor:product` table); OSV.dev's bulk per-ecosystem dumps and the full EPSS CSV aren't fetched, only the records asked for.
 - KEV/EPSS daily freshness jobs and Brain priors from advisory history (Phase 4b).

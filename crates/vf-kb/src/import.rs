@@ -3,6 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
+use quick_xml::Reader;
+use quick_xml::events::{BytesStart, BytesText, Event};
 use regex::Regex;
 use rusqlite::{Transaction, params};
 use serde_json::Value;
@@ -26,7 +28,7 @@ impl Files {
         }
         let mut names: Vec<PathBuf> = std::fs::read_dir(path)?
             .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.extension().is_some_and(|x| x == "json" || x == "md"))
+            .filter(|p| p.extension().is_some_and(|x| x == "json" || x == "md" || x == "xml"))
             .collect();
         names.sort();
         let mut list = Vec::new();
@@ -78,6 +80,8 @@ pub(crate) fn all(dir: &Path, tx: &Transaction<'_>) -> Result<Vec<SourceInfo>, K
     for src in ALL {
         let Some(files) = Files::read(&dir.join(src.path))? else { continue };
         let (records, version) = match src.name {
+            "mitre-cwe" => mitre_cwe(tx, &files)?,
+            "mitre-capec" => mitre_capec(tx, &files)?,
             "owasp-top10-2021" => (top10(tx, &files)?, Some("2021".to_string())),
             "owasp-api-top10-2023" => (api_top10(tx, &files)?, Some("2023".to_string())),
             "owasp-asvs-4.0.3" => asvs(tx, &files)?,
@@ -500,4 +504,244 @@ fn epss(tx: &Transaction<'_>, f: &Files) -> Result<(u32, Option<String>), KbErro
         }
     }
     Ok((n, date))
+}
+
+struct CweEntry {
+    id: String,
+    name: String,
+    description: String,
+    parent: Option<u32>,
+}
+
+impl CweEntry {
+    fn new(e: &BytesStart<'_>, p: &Path) -> Result<Self, KbError> {
+        let (id, name) = (attr(e, "ID", p)?, attr(e, "Name", p)?);
+        if id.is_empty() || name.is_empty() {
+            return Err(bad(p, "Weakness without ID or Name"));
+        }
+        Ok(Self { id, name, description: String::new(), parent: None })
+    }
+
+    /// `ChildOf` in the Research Concepts view (CWE-1000), the hierarchy classification follows.
+    fn related(&mut self, e: &BytesStart<'_>, p: &Path) -> Result<(), KbError> {
+        if attr(e, "Nature", p)? != "ChildOf" || attr(e, "View_ID", p)? != "1000" {
+            return Ok(());
+        }
+        let raw = attr(e, "CWE_ID", p)?;
+        if !raw.is_empty() {
+            let cwe = raw.parse().map_err(|_| bad(p, format!("CWE id {raw:?} is not a number")))?;
+            self.parent.get_or_insert(cwe);
+        }
+        Ok(())
+    }
+}
+
+/// MITRE CWE XML: weakness names, descriptions and the CWE-1000 parent link. Replaces the transcribed
+/// parent table the classifier used before the XML was importable.
+fn mitre_cwe(tx: &Transaction<'_>, f: &Files) -> Result<(u32, Option<String>), KbError> {
+    let mut n = 0;
+    let mut version = None;
+    for (p, b) in &f.list {
+        let mut reader = Reader::from_reader(b.as_slice());
+        reader.config_mut().trim_text(true);
+        let mut buf = Vec::new();
+        let mut cur: Option<(CweEntry, bool)> = None;
+        loop {
+            match reader.read_event_into(&mut buf) {
+                Ok(Event::Start(e)) => match e.name().as_ref() {
+                    b"Weakness_Catalog" => version = catalog_version(&e, p)?,
+                    b"Weakness" => cur = Some((CweEntry::new(&e, p)?, false)),
+                    b"Description" => {
+                        if let Some((_, inside)) = cur.as_mut() {
+                            *inside = true;
+                        }
+                    }
+                    b"Related_Weakness" => {
+                        if let Some((c, _)) = cur.as_mut() {
+                            c.related(&e, p)?;
+                        }
+                    }
+                    _ => {}
+                },
+                Ok(Event::Empty(e)) => {
+                    if e.name().as_ref() == b"Related_Weakness" {
+                        if let Some((c, _)) = cur.as_mut() {
+                            c.related(&e, p)?;
+                        }
+                    }
+                }
+                Ok(Event::Text(t)) => {
+                    if let Some((c, true)) = cur.as_mut() {
+                        c.description.push_str(&xml_text(&t, p)?);
+                        c.description.push(' ');
+                    }
+                }
+                Ok(Event::End(e)) => match e.name().as_ref() {
+                    b"Description" => {
+                        if let Some((_, inside)) = cur.as_mut() {
+                            *inside = false;
+                        }
+                    }
+                    b"Weakness" => {
+                        let Some((c, _)) = cur.take() else { continue };
+                        let id: u32 = c.id.parse().map_err(|_| bad(p, format!("CWE id {:?} is not a number", c.id)))?;
+                        tx.execute("INSERT OR REPLACE INTO cwe VALUES (?1, ?2)", params![id, c.name])?;
+                        if let Some(parent) = c.parent {
+                            tx.execute("INSERT OR REPLACE INTO cwe_parent VALUES (?1, ?2)", params![id, parent])?;
+                        }
+                        index(tx, "cwe", &id.to_string(), &format!("CWE-{id} {}", c.name), &squash(&c.description))?;
+                        n += 1;
+                    }
+                    _ => {}
+                },
+                Ok(Event::Eof) => break,
+                Err(e) => return Err(bad(p, format!("invalid XML: {e}"))),
+                _ => {}
+            }
+            buf.clear();
+        }
+    }
+    Ok((n, version))
+}
+
+struct CapecEntry {
+    id: String,
+    name: String,
+    abstraction: String,
+    status: String,
+    description: String,
+    cwes: Vec<u32>,
+}
+
+impl CapecEntry {
+    fn new(e: &BytesStart<'_>, p: &Path) -> Result<Self, KbError> {
+        let (id, name) = (attr(e, "ID", p)?, attr(e, "Name", p)?);
+        if id.is_empty() || name.is_empty() {
+            return Err(bad(p, "Attack_Pattern without ID or Name"));
+        }
+        Ok(Self {
+            id,
+            name,
+            abstraction: attr(e, "Abstraction", p)?,
+            status: attr(e, "Status", p)?,
+            description: String::new(),
+            cwes: Vec::new(),
+        })
+    }
+
+    fn related(&mut self, e: &BytesStart<'_>, p: &Path) -> Result<(), KbError> {
+        let raw = attr(e, "CWE_ID", p)?;
+        if !raw.is_empty() {
+            let cwe = raw.parse().map_err(|_| bad(p, format!("CWE id {raw:?} is not a number")))?;
+            if !self.cwes.contains(&cwe) {
+                self.cwes.push(cwe);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// MITRE CAPEC XML: attack patterns, their descriptions and the CWEs they relate to.
+fn mitre_capec(tx: &Transaction<'_>, f: &Files) -> Result<(u32, Option<String>), KbError> {
+    let mut n = 0;
+    let mut version = None;
+    for (p, b) in &f.list {
+        let mut reader = Reader::from_reader(b.as_slice());
+        reader.config_mut().trim_text(true);
+        let mut buf = Vec::new();
+        let mut cur: Option<(CapecEntry, bool)> = None;
+        loop {
+            match reader.read_event_into(&mut buf) {
+                Ok(Event::Start(e)) => match e.name().as_ref() {
+                    b"Attack_Pattern_Catalog" => version = catalog_version(&e, p)?,
+                    b"Attack_Pattern" => cur = Some((CapecEntry::new(&e, p)?, false)),
+                    b"Description" => {
+                        if let Some((_, inside)) = cur.as_mut() {
+                            *inside = true;
+                        }
+                    }
+                    b"Related_Weakness" => {
+                        if let Some((c, _)) = cur.as_mut() {
+                            c.related(&e, p)?;
+                        }
+                    }
+                    _ => {}
+                },
+                Ok(Event::Empty(e)) => {
+                    if e.name().as_ref() == b"Related_Weakness" {
+                        if let Some((c, _)) = cur.as_mut() {
+                            c.related(&e, p)?;
+                        }
+                    }
+                }
+                Ok(Event::Text(t)) => {
+                    if let Some((c, true)) = cur.as_mut() {
+                        c.description.push_str(&xml_text(&t, p)?);
+                        c.description.push(' ');
+                    }
+                }
+                Ok(Event::End(e)) => match e.name().as_ref() {
+                    b"Description" => {
+                        if let Some((_, inside)) = cur.as_mut() {
+                            *inside = false;
+                        }
+                    }
+                    b"Attack_Pattern" => {
+                        let Some((c, _)) = cur.take() else { continue };
+                        let id: u32 =
+                            c.id.parse().map_err(|_| bad(p, format!("CAPEC id {:?} is not a number", c.id)))?;
+                        let description = squash(&c.description);
+                        tx.execute(
+                            "INSERT OR REPLACE INTO capec VALUES (?1, ?2, ?3, ?4, ?5)",
+                            params![id, c.name, c.abstraction, c.status, description],
+                        )?;
+                        for cwe in &c.cwes {
+                            tx.execute("INSERT OR IGNORE INTO capec_cwe VALUES (?1, ?2)", params![id, cwe])?;
+                        }
+                        index(tx, "capec", &format!("CAPEC-{id}"), &format!("CAPEC-{id} {}", c.name), &description)?;
+                        n += 1;
+                    }
+                    _ => {}
+                },
+                Ok(Event::Eof) => break,
+                Err(e) => return Err(bad(p, format!("invalid XML: {e}"))),
+                _ => {}
+            }
+            buf.clear();
+        }
+    }
+    Ok((n, version))
+}
+
+fn attr(e: &BytesStart<'_>, key: &str, p: &Path) -> Result<String, KbError> {
+    for a in e.attributes() {
+        let a = a.map_err(|err| bad(p, format!("invalid XML attribute: {err}")))?;
+        if a.key.as_ref() == key.as_bytes() {
+            return Ok(a
+                .normalized_value(quick_xml::XmlVersion::Explicit1_0)
+                .map_err(|err| bad(p, format!("invalid XML attribute: {err}")))?
+                .into_owned());
+        }
+    }
+    Ok(String::new())
+}
+
+fn xml_text(t: &BytesText<'_>, p: &Path) -> Result<String, KbError> {
+    let decoded = t.decode().map_err(|e| bad(p, format!("invalid XML text: {e}")))?;
+    Ok(quick_xml::escape::unescape(&decoded).map_err(|e| bad(p, format!("invalid XML entity: {e}")))?.into_owned())
+}
+
+fn catalog_version(e: &BytesStart<'_>, p: &Path) -> Result<Option<String>, KbError> {
+    let (v, d) = (attr(e, "Version", p)?, attr(e, "Date", p)?);
+    Ok(if v.is_empty() {
+        None
+    } else if d.is_empty() {
+        Some(v)
+    } else {
+        Some(format!("{v} ({d})"))
+    })
+}
+
+fn squash(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }

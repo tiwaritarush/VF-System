@@ -323,7 +323,9 @@ Shop harnesses, measured; `lab/thirdparty/*/README.md`). What those runs showed 
    - then **one** authorized bug-bounty program, with the owner reviewing every report before submission.
 
 6. **Still open** (from STATUS):
-   - MITRE CWE/CAPEC XML (host not allowed in the cloud; probably fine locally);
+   - ~~MITRE CWE/CAPEC XML~~ **done** (2026-11-11): imported from the publishers' XML; the lab carries
+     excerpts and `vf kb sync` fetches the full catalogs (CWE's zip unpacked). Parent links now come from
+     the XML instead of `classify::parent_of`;
    - a test IdP (Keycloak-class container) for SSO flows;
    - a WebSocket relay;
    - DNS egress for sandboxed tools (testssl, dnsx);

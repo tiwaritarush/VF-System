@@ -28,7 +28,7 @@ use sha2::{Digest, Sha256};
 pub use classify::{Classification, Tag, classify};
 
 /// Bumped whenever an importer's output changes, so the snapshot hash changes with it.
-pub const PARSER_VERSION: &str = "vf-kb/1";
+pub const PARSER_VERSION: &str = "vf-kb/2";
 
 #[derive(Debug, thiserror::Error)]
 pub enum KbError {
@@ -51,6 +51,10 @@ CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE source (name TEXT PRIMARY KEY, version TEXT, license TEXT NOT NULL, url TEXT NOT NULL,
                      files INTEGER NOT NULL, sha256 TEXT NOT NULL, records INTEGER NOT NULL);
 CREATE TABLE cwe (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
+CREATE TABLE cwe_parent (cwe INTEGER PRIMARY KEY, parent INTEGER NOT NULL);
+CREATE TABLE capec (id INTEGER PRIMARY KEY, name TEXT NOT NULL, abstraction TEXT NOT NULL, status TEXT NOT NULL,
+                    description TEXT NOT NULL);
+CREATE TABLE capec_cwe (capec INTEGER NOT NULL, cwe INTEGER NOT NULL, PRIMARY KEY (capec, cwe));
 CREATE TABLE top10 (id TEXT PRIMARY KEY, title TEXT NOT NULL, url TEXT NOT NULL);
 CREATE TABLE top10_cwe (category TEXT NOT NULL, cwe INTEGER NOT NULL, PRIMARY KEY (category, cwe));
 CREATE TABLE api_top10 (id TEXT PRIMARY KEY, title TEXT NOT NULL, url TEXT NOT NULL);
@@ -154,6 +158,11 @@ impl Kb {
 
     pub fn cwe_name(&self, id: u32) -> Result<Option<String>, KbError> {
         Ok(self.conn.query_row("SELECT name FROM cwe WHERE id = ?1", [id], |r| r.get(0)).optional()?)
+    }
+
+    /// MITRE's CWE-1000 parent for a weakness, when the snapshot's CWE XML has one.
+    pub fn cwe_parent(&self, id: u32) -> Result<Option<u32>, KbError> {
+        Ok(self.conn.query_row("SELECT parent FROM cwe_parent WHERE cwe = ?1", [id], |r| r.get(0)).optional()?)
     }
 
     /// Full-text search over everything (FTS5 query syntax). `(kind, id, title)`, best first.

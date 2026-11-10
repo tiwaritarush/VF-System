@@ -26,12 +26,26 @@ fn the_snapshot_is_reproducible_and_names_its_sources() {
     assert_eq!(a.snapshot().unwrap(), b.snapshot().unwrap(), "same inputs, same snapshot");
     let sources = a.sources().unwrap();
     let names: Vec<&str> = sources.iter().map(|s| s.name.as_str()).collect();
-    assert_eq!(names.len(), 12, "{names:?}");
-    for feed in ["osv", "nvd", "epss"] {
+    assert_eq!(names.len(), 14, "{names:?}");
+    for feed in ["osv", "nvd", "epss", "mitre-cwe", "mitre-capec"] {
         assert!(names.contains(&feed), "{feed} is in the snapshot: {names:?}");
     }
     assert!(sources.iter().all(|s| s.records > 0 && !s.license.is_empty()));
     assert_eq!(sources.iter().find(|s| s.name == "owasp-asvs-4.0.3").unwrap().version.as_deref(), Some("4.0.3"));
+    let cwe = sources.iter().find(|s| s.name == "mitre-cwe").unwrap();
+    assert_eq!(cwe.version.as_deref(), Some("5.0 (2026-10-28)"));
+    assert!(cwe.records >= 14, "{cwe:?}");
+    let capec = sources.iter().find(|s| s.name == "mitre-capec").unwrap();
+    assert_eq!(capec.version.as_deref(), Some("3.9 (2023-01-24)"));
+    assert!(capec.records >= 6, "{capec:?}");
+    // The parent link and the attack-pattern record are usable, not just stored.
+    assert_eq!(a.cwe_parent(639).unwrap(), Some(863));
+    assert!(
+        a.show("CAPEC-1")
+            .unwrap()
+            .is_some_and(|(kind, title, _)| kind == "capec" && title.contains("Accessing Functionality")),
+        "CAPEC-1"
+    );
 
     // One changed byte in one source changes the snapshot.
     let tmp = std::env::temp_dir().join(format!("vf-kb-src-{}", std::process::id()));

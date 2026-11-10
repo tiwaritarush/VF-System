@@ -50,12 +50,12 @@ The working checklist against [PLAN.md §8](PLAN.md). Every item is either **don
 
 | Item | State | Verified by |
 |---|---|---|
-| `vf-kb` ([spec](specs/knowledge-base.md), [ADR 0006](adr/0006-knowledge-base.md)): importers for OWASP Top 10 2021, API Top 10 2023, ASVS 4.0.3, WSTG, Cheat Sheets, NIST SP 800-53 Rev. 5 (OSCAL), CISA KEV, GitHub advisories (OSV), CVE JSON 5; content-hashed snapshots; SQLite + FTS5; `vf kb sync/build/info/show/search/classify` | done | `crates/vf-kb/tests/lab_bundle.rs` on the committed `lab/kb` sources: reproducible snapshot, one changed byte changes it, a malformed source fails the build. The complete sources (1,196 NIST controls, 1,767 KEV entries) build in 1.4 s |
+| `vf-kb` ([spec](specs/knowledge-base.md), [ADR 0006](adr/0006-knowledge-base.md)): importers for OWASP Top 10 2021, API Top 10 2023, ASVS 4.0.3, WSTG, Cheat Sheets, NIST SP 800-53 Rev. 5 (OSCAL), CISA KEV, GitHub advisories (OSV), CVE JSON 5, MITRE CWE XML, MITRE CAPEC XML; content-hashed snapshots; SQLite + FTS5; `vf kb sync/build/info/show/search/classify` | done | `crates/vf-kb/tests/lab_bundle.rs` on the committed `lab/kb` sources: reproducible snapshot, one changed byte changes it, a malformed source fails the build. The complete sources (1,196 NIST controls, 1,767 KEV entries) build in 1.4 s |
 | Every lab finding auto-tagged CWE / OWASP / ASVS / NIST (plus API Top 10, WSTG, Cheat Sheets), signed into its PCF with the snapshot | done | `crates/vf-report/tests/report_from_suite.rs` checks every one of the 11 findings; tags say which are official crosswalks, which vf-authored, and which came through a parent CWE |
 | WSTG coverage report | done | `vf suite --kb --coverage`; the exit gate's report includes it (8 of 115 WSTG tests exercised) |
 | Version exposures listed separately, never counted as findings | done | the twin's `/static/app.js` (lodash 4.17.15 banner, `Server: Apache/2.4.49`): 3 GitHub advisories and 2 KEV-listed CVEs, in their own "unverified" section; the report still counts 11 findings |
 | FIRST EPSS, OSV.dev, NVD CPE match ranges | done | `vf kb sync --cve/--osv`; real records in `lab/kb`; `lab_bundle.rs`: exposures carry EPSS and are ordered KEV first, then EPSS; jQuery 3.4.1's advisories come from OSV.dev; NVD's CPE ranges place Apache 2.4.49/2.4.50 without the CVE List records |
-| MITRE CWE/CAPEC XML | open | `cwe.mitre.org` / `capec.mitre.org` aren't allowed in this environment's network policy (ADR 0006) |
+| MITRE CWE/CAPEC XML | done | `lab_bundle.rs`: the committed excerpts (CWE 5.0, 14 weaknesses; CAPEC 3.9, 6 patterns) are in the snapshot; `cwe_parent(639) = 863` drives classification's parent fallback (the transcription is gone); `CAPEC-1` is searchable. `vf kb sync` unpacks CWE's zip and fetches CAPEC's XML |
 
 ## Phase 3: Access Lattice and Flow Graph
 

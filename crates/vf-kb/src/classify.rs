@@ -52,19 +52,11 @@ pub fn cwes_for(vuln_type: &str, credential_obtained: bool) -> Vec<u32> {
     v
 }
 
-/// The CWE a weakness is a child of in MITRE's Research Concepts view (CWE-1000), transcribed for the CWEs
-/// vf classifies into (the CWE XML isn't in every snapshot). Used only when a framework maps nothing to the
-/// CWE itself; the tag then says which parent it came through.
-pub fn parent_of(cwe: u32) -> Option<u32> {
-    match cwe {
-        863 | 862 => Some(285),
-        639 => Some(863),
-        285 | 269 => Some(284),
-        915 => Some(913),
-        200 => Some(668),
-        204 => Some(203),
-        _ => None,
-    }
+/// The CWE a weakness is a child of in MITRE's Research Concepts view (CWE-1000), from the snapshot's CWE
+/// XML. Used only when a framework maps nothing to the CWE itself; the tag then says which parent it came
+/// through.
+fn parent_of(kb: &Kb, cwe: u32) -> Result<Option<u32>, KbError> {
+    kb.cwe_parent(cwe)
 }
 
 /// vf's vulnerability type → WSTG tests (the test that would have found it).
@@ -143,7 +135,7 @@ pub fn classify(kb: &Kb, vuln_type: &str, credential_obtained: bool) -> Result<C
                         .collect());
                 }
                 hops.push(format!("CWE-{cwe}"));
-                at = parent_of(cwe);
+                at = parent_of(kb, cwe)?;
             }
             Ok(Vec::new())
         };

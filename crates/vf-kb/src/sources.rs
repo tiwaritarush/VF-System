@@ -1,7 +1,8 @@
 //! The sources a snapshot is built from: where each lives in a source directory, its publisher's URL and
 //! its license. `sync` fetches them from the publishers' own channels: GitHub for OWASP, NIST's OSCAL
-//! content, CISA's KEV feed, the GitHub Advisory Database and the CVE Program's CVE List; NIST's NVD API
-//! (CPE match ranges), FIRST's EPSS API and OSV.dev's API for the records asked for.
+//! content, CISA's KEV feed, the GitHub Advisory Database and the CVE Program's CVE List; MITRE's own sites
+//! for the CWE (a zip) and CAPEC catalogs; NIST's NVD API (CPE match ranges), FIRST's EPSS API and OSV.dev's
+//! API for the records asked for.
 
 use std::path::Path;
 
@@ -19,6 +20,18 @@ pub struct Source {
 }
 
 pub const ALL: &[Source] = &[
+    Source {
+        name: "mitre-cwe",
+        path: "mitre-cwe",
+        license: "MITRE CWE Terms of Use, The MITRE Corporation",
+        url: "https://cwe.mitre.org/data/xml/cwec_latest.xml.zip",
+    },
+    Source {
+        name: "mitre-capec",
+        path: "mitre-capec",
+        license: "MITRE CAPEC Terms of Use, The MITRE Corporation",
+        url: "https://capec.mitre.org/data/xml/capec_latest.xml",
+    },
     Source {
         name: "owasp-top10-2021",
         path: "owasp-top10-2021",
@@ -147,6 +160,8 @@ fn fixed_files() -> Vec<(String, String)> {
         format!("{RAW}/usnistgov/oscal-content/main/nist.gov/SP800-53/rev5/json/NIST_SP-800-53_rev5_catalog.json"),
     ));
     v.push(("cisa-kev.json".into(), format!("{RAW}/cisagov/kev-data/main/known_exploited_vulnerabilities.json")));
+    v.push(("mitre-capec/capec.xml".into(), "https://capec.mitre.org/data/xml/capec_latest.xml".into()));
+    v.push(("mitre-cwe/cwec.xml".into(), "https://cwe.mitre.org/data/xml/cwec_latest.xml.zip".into()));
     v
 }
 
@@ -163,6 +178,28 @@ fn safe_id(id: &str) -> Result<&str, KbError> {
     let ok =
         !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
     ok.then_some(id).ok_or_else(|| KbError::Other(format!("{id}: not a record id")))
+}
+
+/// CWE publishes its catalog only as a zip; take its single XML member.
+fn unzip_one_xml(url: &str, bytes: &[u8]) -> Result<Vec<u8>, KbError> {
+    use std::io::Read;
+
+    let mut archive =
+        zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| KbError::Other(format!("{url}: {e}")))?;
+    let mut xml = Vec::new();
+    for i in 0..archive.len() {
+        let mut f = archive.by_index(i).map_err(|e| KbError::Other(format!("{url}: {e}")))?;
+        if f.name().to_ascii_lowercase().ends_with(".xml") {
+            if !xml.is_empty() {
+                return Err(KbError::Other(format!("{url}: more than one XML member")));
+            }
+            f.read_to_end(&mut xml)?;
+        }
+    }
+    if xml.is_empty() {
+        return Err(KbError::Other(format!("{url}: no XML member")));
+    }
+    Ok(xml)
 }
 
 /// Fetch every fixed source, plus the given GitHub advisories (`2020/07/GHSA-p6mc-m468-83gw`, the path under
@@ -217,6 +254,7 @@ pub async fn sync(
             return Err(KbError::Other(format!("{url}: HTTP {}", r.status())));
         }
         let bytes = r.bytes().await.map_err(|e| KbError::Other(format!("{url}: {e}")))?;
+        let bytes = if url.ends_with(".zip") { unzip_one_xml(&url, &bytes)? } else { bytes.to_vec() };
         let path = dir.join(&rel);
         if let Some(p) = path.parent() {
             std::fs::create_dir_all(p)?;
@@ -232,10 +270,24 @@ pub async fn sync(
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+
     #[test]
     fn cve_paths_follow_the_cve_list_layout() {
         assert_eq!(super::cve_path("CVE-2021-41773").unwrap(), "cves/2021/41xxx/CVE-2021-41773.json");
         assert_eq!(super::cve_path("CVE-2020-8203").unwrap(), "cves/2020/8xxx/CVE-2020-8203.json");
         assert!(super::cve_path("GHSA-x").is_none());
+    }
+
+    #[test]
+    fn a_cwe_zip_yields_its_single_xml_member() {
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut z = zip::ZipWriter::new(&mut buf);
+            z.start_file("cwec.xml", zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(b"<Weakness_Catalog/>").unwrap();
+            z.finish().unwrap();
+        }
+        assert_eq!(super::unzip_one_xml("test.zip", buf.get_ref()).unwrap(), b"<Weakness_Catalog/>");
     }
 }
