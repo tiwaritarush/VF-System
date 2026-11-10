@@ -104,7 +104,9 @@ impl Browser {
         // Its own process group, so a timeout kills the renderer and helper processes too, not just the parent.
         #[cfg(unix)]
         cmd.process_group(0);
-        let limit = budget + Duration::from_secs(20);
+        // The virtual-time budget bounds the page; startup is separate. CI runners under parallel load can
+        // take well over 20 s to start Chromium, so leave it room; a genuinely hung browser still times out.
+        let limit = budget + Duration::from_secs(45);
         let child = cmd.spawn()?;
         let pid = child.id();
         let out = tokio::time::timeout(limit, child.wait_with_output()).await;

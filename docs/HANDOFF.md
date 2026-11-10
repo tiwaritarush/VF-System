@@ -228,6 +228,9 @@ Fixes already made, so you don't relearn them:
 ## 8. Gotchas learned the hard way
 
 **The twin lab and its tests**
+- **Browser timeout:** the browser channel allows the page 3 s of virtual time plus 45 s for Chromium to
+  start. `discover_twins` takes ~22 s locally and crossed the old 23 s cap when CI ran workspace tests in
+  parallel; the symptom was `browser: the browser didn't finish within 23s`, not a wrong result.
 - **Login principals:** some twin principals log in with a password (`login = "password"` in the scope, e.g.
   `B_member`). A test that only fills bearer tokens can't use them: use `vf_session::ensure` or pick bearer
   principals (`B_owner`).
