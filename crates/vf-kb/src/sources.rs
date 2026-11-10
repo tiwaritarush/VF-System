@@ -180,8 +180,16 @@ fn safe_id(id: &str) -> Result<&str, KbError> {
     ok.then_some(id).ok_or_else(|| KbError::Other(format!("{id}: not a record id")))
 }
 
+/// The most a zipped catalog may unpack to. CWE 5.0's XML is about 18 MiB; a member that unpacks past this is a
+/// corrupt or hostile archive, refused before it can fill memory.
+const MAX_UNZIPPED: u64 = 64 * 1024 * 1024;
+
 /// CWE publishes its catalog only as a zip; take its single XML member.
 fn unzip_one_xml(url: &str, bytes: &[u8]) -> Result<Vec<u8>, KbError> {
+    unzip_one_xml_capped(url, bytes, MAX_UNZIPPED)
+}
+
+fn unzip_one_xml_capped(url: &str, bytes: &[u8], cap: u64) -> Result<Vec<u8>, KbError> {
     use std::io::Read;
 
     let mut archive =
@@ -193,7 +201,11 @@ fn unzip_one_xml(url: &str, bytes: &[u8]) -> Result<Vec<u8>, KbError> {
             if !xml.is_empty() {
                 return Err(KbError::Other(format!("{url}: more than one XML member")));
             }
-            f.read_to_end(&mut xml)?;
+            // Read one byte past the cap: the archive's declared size can lie, the bytes can't.
+            (&mut f).take(cap + 1).read_to_end(&mut xml)?;
+            if xml.len() as u64 > cap {
+                return Err(KbError::Other(format!("{url}: XML member unpacks past {cap} bytes")));
+            }
         }
     }
     if xml.is_empty() {
@@ -289,5 +301,20 @@ mod tests {
             z.finish().unwrap();
         }
         assert_eq!(super::unzip_one_xml("test.zip", buf.get_ref()).unwrap(), b"<Weakness_Catalog/>");
+    }
+
+    #[test]
+    fn a_member_that_unpacks_past_the_cap_is_refused() {
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut z = zip::ZipWriter::new(&mut buf);
+            z.start_file("cwec.xml", zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(&[b' '; 4096]).unwrap();
+            z.finish().unwrap();
+        }
+        // Exactly at the cap is fine; one byte over is not.
+        assert_eq!(super::unzip_one_xml_capped("test.zip", buf.get_ref(), 4096).unwrap().len(), 4096);
+        let e = super::unzip_one_xml_capped("test.zip", buf.get_ref(), 4095).unwrap_err();
+        assert!(e.to_string().contains("unpacks past 4095 bytes"), "{e}");
     }
 }
