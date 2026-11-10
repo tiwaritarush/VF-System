@@ -42,3 +42,10 @@ kind = "third_party"
 title = "Control: GET /api/Addresss/{id} refuses other customers"
 intended = false
 vulnerable = { outcome = "refuted" }
+
+[[scenario]]
+id = "R2"
+kind = "third_party"
+title = "Control: GET /api/Cards/{id} refuses other customers"
+intended = false
+vulnerable = { outcome = "refuted" }

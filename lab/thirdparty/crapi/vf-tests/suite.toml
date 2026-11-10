@@ -26,6 +26,10 @@ test = "r1-video-read-refused.vft.toml"
 scenario = "R2"
 test = "r2-video-rename-refused.vft.toml"
 
+[[case]]
+scenario = "R3"
+test = "r3-dashboard-own-only.vft.toml"
+
 # Last: it deletes the owner's video (crapi.sh uploads a new one before every exit gate).
 [[case]]
 scenario = "C7"

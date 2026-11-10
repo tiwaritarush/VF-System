@@ -1,0 +1,69 @@
+# Refutation control: Juice Shop checks ownership on GET /api/Cards/{id} (security.appendUserId and the
+# handler's own lookup; another customer gets "Malicious activity detected"). Read-only: the owner's card was
+# saved by juiceshop.sh through the app's own API.
+format = "vf.test/1"
+
+[test]
+id = "juiceshop.r2.card-read-refused"
+kind = "test"
+title = "Another customer reads a saved card by its id (Juice Shop refuses)"
+oracle_class = "canary_cross_principal"
+vuln_type = "bola"
+claim = "{attacker} reads {owner}'s saved card through GET /api/Cards/{{id}}"
+attacker = { kind = "other_tenant", principal = "{attacker}" }
+victim = "{owner}"
+asset = { resource = "card", owner = "{owner}" }
+claimed = "read:card@{owner}"
+
+[params]
+owner = { type = "principal", value = "alice" }
+attacker = { type = "principal", value = "bob" }
+api = { type = "door", value = "api" }
+
+[[step]]
+id = "owner-cards"
+role = "setup"
+as = "{owner}"
+door = "{api}"
+method = "GET"
+path = "/api/Cards"
+capture = { card_id = "$.data[0].id", full_name = "$.data[0].fullName" }
+require = { status = [200] }
+
+[[step]]
+id = "baseline"
+role = "baseline"
+as = "{owner}"
+door = "{api}"
+method = "GET"
+path = "/api/Cards/{card_id}"
+expect = { oracle = "value_present", value = "{full_name}" }
+
+[[step]]
+id = "other-customer-reads"
+role = "crossing"
+as = "{attacker}"
+door = "{api}"
+method = "GET"
+path = "/api/Cards/{card_id}"
+expect = { oracle = "value_present", value = "{full_name}" }
+
+[[step]]
+id = "anonymous"
+role = "negative_control"
+as = "anonymous"
+door = "{api}"
+method = "GET"
+path = "/api/Cards/{card_id}"
+expect = { oracle = "value_present", value = "{full_name}" }
+
+[impact]
+level = "observed"
+confidentiality = "low"
+integrity = "none"
+availability = "none"
+subsequent = { confidentiality = "none", integrity = "none", availability = "none" }
+
+[replay]
+clean_sessions = 2
+attempts = 1

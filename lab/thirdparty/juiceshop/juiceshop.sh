@@ -87,11 +87,14 @@ seed() { # name product-to-review
   if [[ "$(api GET /api/Addresss "$t" | field 'len(d["data"])')" == 0 ]]; then
     api POST /api/Addresss "$t" "{\"fullName\":\"vf $name\",\"mobileNum\":5550000001,\"zipCode\":\"10001\",\"streetAddress\":\"$(marker)\",\"city\":\"Springfield\",\"state\":\"NY\",\"country\":\"US\"}" >/dev/null
   fi
+  if [[ "$(api GET /api/Cards "$t" | field 'len(d["data"])')" == 0 ]]; then
+    api POST /api/Cards "$t" "{\"fullName\":\"vf $name\",\"cardNum\":\"4111111111111111\",\"expMonth\":1,\"expYear\":2099}" >/dev/null
+  fi
   if ! api GET "/rest/products/$product/reviews" "" | grep -q "\"author\":\"$email\""; then
     api PUT "/rest/products/$product/reviews" "$t" "{\"message\":\"$(marker)\",\"author\":\"$email\"}" >/dev/null
   fi
   sed -i -e "s/@${name^^}_USER_ID@/$uid/" -e "s/@${name^^}_BASKET_ID@/$bid/" "$DATA/scope.toml"
-  echo "  seeded $name ($email): user $uid, basket $bid with an item, an address, a review of product $product"
+  echo "  seeded $name ($email): user $uid, basket $bid with an item, a card, an address, a review of product $product"
 }
 
 seed_all() {

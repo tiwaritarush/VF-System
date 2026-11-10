@@ -1,0 +1,68 @@
+# Refutation control: crAPI's dashboard only ever returns the caller's own record. Another user asking for it
+# gets their own email, not the owner's, so vf must refute it. Read-only.
+format = "vf.test/1"
+
+[test]
+id = "crapi.r3.dashboard-own-only"
+kind = "test"
+title = "Another user reads a dashboard (crAPI returns only the caller's)"
+oracle_class = "canary_cross_principal"
+vuln_type = "bola"
+claim = "{attacker} reads {owner}'s email through GET /identity/api/v2/user/dashboard"
+attacker = { kind = "other_tenant", principal = "{attacker}" }
+victim = "{owner}"
+asset = { resource = "dashboard", owner = "{owner}" }
+claimed = "read:dashboard@{owner}"
+
+[params]
+owner = { type = "principal", value = "alice" }
+attacker = { type = "principal", value = "bob" }
+api = { type = "door", value = "api" }
+
+[[step]]
+id = "owner-dashboard"
+role = "setup"
+as = "{owner}"
+door = "{api}"
+method = "GET"
+path = "/identity/api/v2/user/dashboard"
+capture = { owner_email = "$.email" }
+require = { status = [200] }
+
+[[step]]
+id = "baseline"
+role = "baseline"
+as = "{owner}"
+door = "{api}"
+method = "GET"
+path = "/identity/api/v2/user/dashboard"
+expect = { oracle = "value_present", value = "{owner_email}" }
+
+[[step]]
+id = "other-user-reads"
+role = "crossing"
+as = "{attacker}"
+door = "{api}"
+method = "GET"
+path = "/identity/api/v2/user/dashboard"
+expect = { oracle = "value_present", value = "{owner_email}" }
+
+[[step]]
+id = "anonymous"
+role = "negative_control"
+as = "anonymous"
+door = "{api}"
+method = "GET"
+path = "/identity/api/v2/user/dashboard"
+expect = { oracle = "value_present", value = "{owner_email}" }
+
+[impact]
+level = "observed"
+confidentiality = "low"
+integrity = "none"
+availability = "none"
+subsequent = { confidentiality = "none", integrity = "none", availability = "none" }
+
+[replay]
+clean_sessions = 2
+attempts = 1

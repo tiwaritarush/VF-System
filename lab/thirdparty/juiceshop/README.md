@@ -1,6 +1,6 @@
 # OWASP Juice Shop: a third-party target with no fixed twin
 
-[Juice Shop](https://github.com/juice-shop/juice-shop) is OWASP's deliberately insecure web shop: an Angular front end on an Express/Sequelize API, 116 documented challenges in 15 categories. Nobody involved in vf wrote it. It has no switch that turns its bugs off, so there is **no fixed twin**: precision comes from a refutation control (behavior Juice Shop gets right, which vf must refute) and from the gates.
+[Juice Shop](https://github.com/juice-shop/juice-shop) is OWASP's deliberately insecure web shop: an Angular front end on an Express/Sequelize API, 116 documented challenges in 15 categories. Nobody involved in vf wrote it. It has no switch that turns its bugs off, so there is **no fixed twin**: precision comes from refutation controls (behavior Juice Shop gets right, which vf must refute) and from the gates.
 
 ```bash
 ./lab/thirdparty/juiceshop/juiceshop.sh up          # a fresh Juice Shop on :3000, seeded, scope signed, vault written
@@ -13,7 +13,7 @@ The image is the one `lab/compose.yaml` builds from the pinned v20.3.0 commit (`
 
 **Accounts.** Two customers of our own, `vf-alice@juice.test` and `vf-bob@juice.test`, each its own tenant, and Juice Shop's seeded administrator (`admin@juice-sh.op`, its published lab credentials) as the shop's operator. `juiceshop.sh` registers the customers through Juice Shop's own `POST /api/Users`, puts an item in each basket, saves an address and reviews a product nobody else has reviewed, all through the API as a customer would. Their user and basket ids (which Juice Shop assigns at start) go into the scope's `attributes` before it's signed. Passwords are generated per data directory and go into `lab/.data/juiceshop-harness/vault.toml` (0600). vf's Session Keeper logs everyone in through `POST /rest/user/login`.
 
-## Results (2026-11-09)
+## Results (2026-11-11)
 
 ### Suite
 
@@ -24,6 +24,7 @@ The image is the one `lab/compose.yaml` builds from the pinned v20.3.0 commit (`
 | J3 | Forged Review (`forgedReviewChallenge`) | **finding**, 5.3 | `j3-forged-review`: bob rewrites alice's review, which still names alice as the author; the text is put back. The review list shows every review id |
 | J4 | Admin Registration (`registerAdminChallenge`) | **lead** (G10) | `j4-admin-registration`: reproduces in both clean sessions (a plain registration isn't admin; one with `"role": "admin"` is), but Juice Shop can't delete a user, so vf can't clean up |
 | R1 | control: another customer's saved address | **refuted** | `r1-address-read-refused` |
+| R2 | control: another customer's saved card | **refuted** | `r2-card-read-refused`: bob gets `400 Malicious activity detected` |
 
 **Intent from Juice Shop's own UI.** Juice Shop's UI is an Angular single-page app. The suite renders its basket page in vf's browser as each customer (`ui_spa_pages`; the customers have `browser_session` in the scope, and the login recipe says the app keeps its token in local storage and a cookie and the basket id in session storage). alice's page loads `GET /rest/basket/6`, bob's `/7`, so for J1 the UI says *not offered: the UI shows 6 to alice, never to bob*. **J1 stands without lab ground truth** (no `lab_ground_truth` caveat). J2 and J3 are actions behind buttons (edit a product, edit a review), which a page load doesn't show, so they still rest on lab ground truth; with ground truth's `intended` removed they're design questions, and so is J4.
 
@@ -38,7 +39,7 @@ vf's claimed class is cross-principal access control: one principal reaching ano
 | In class, out of reach | 4 | Manipulate Basket (needs a duplicate JSON key, which the DSL's JSON can't express); Five-Star Feedback (deleting the shop's own feedback can't be undone, and vf can't plant feedback to delete: posting needs a CAPTCHA); Forged Feedback and GDPR Data Theft (both behind a CAPTCHA, which vf never answers) |
 | Not access control | 108 | XSS (9), injection (14, incl. 3 LLM-chatbot), broken authentication (9: password resets, weak passwords, 2FA secrets), cryptographic issues (5), improper input validation (11 besides Admin Registration), sensitive data exposure (16 besides GDPR Data Theft: leaked files, credentials, metadata), observability (4), security misconfiguration (5), vulnerable components (9), XXE (2), deserialization (3), redirects (2), anti-automation (4), obscurity (3), misc (6), and Broken Access Control's Admin Section (a client-side route), Web3 Sandbox, AI Debugging, CSRF, Easter Egg, SSRF |
 
-**Recall:** 3 findings of the 8 in-class challenges, 1 more observed and held. **False positives:** none; the control is refuted. One control is a small sample: it shows vf didn't invent this one, not that it can't elsewhere.
+**Recall:** 3 findings of the 8 in-class challenges, 1 more observed and held. **False positives:** none; both controls (another customer's saved address, and their saved card) are refuted. Two controls are a small sample: they show vf didn't invent these, not that it can't elsewhere.
 
 ### Discovery: no hand-written tests
 

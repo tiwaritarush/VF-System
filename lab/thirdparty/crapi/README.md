@@ -13,7 +13,7 @@ Pinned to tag `v1.1.6` (commit `700f03d`) for the compose file. crAPI publishes 
 
 **Accounts.** Two accounts of our own, `vf-alice@crapi.test` and `vf-bob@crapi.test`, each its own tenant (crAPI users have no organizations). `crapi.sh up` sets them up the way a person would, through crAPI's own flows: sign up, read the VIN and PIN crAPI mails to the catcher, add the vehicle, write a community post, contact a mechanic (with an unguessable problem description), buy a seat, upload a profile video. Passwords are generated per data directory and go into `lab/.data/crapi-harness/vault.toml` (0600, outside the repo); vf's Session Keeper logs in with them through crAPI's `POST /identity/api/auth/login`. The suite's tests only read that state, except R2 (which puts the name back) and C7 (see below).
 
-## Results (2026-11-09)
+## Results (2026-11-11)
 
 ### Suite: every documented challenge
 
@@ -38,7 +38,7 @@ Pinned to tag `v1.1.6` (commit `700f03d`) for the compose file. crAPI publishes 
 
 **Recall:** 4 findings of the 15 documented non-LLM challenges; of the 5 that are cross-principal access control (C1, C2, C4, C7, C14), 4 findings and 1 lead. **Without lab ground truth** (intent from the app only), C1, C4 and C14 stay findings and C2 becomes a design question.
 
-**False positives:** none. The refutation controls R1 (another user reads a video: crAPI says "Video not found") and R2 (another user renames it: refused; the owner puts the name back in cleanup) are refuted. That's 2 controls, not a fixed twin: it says vf didn't invent these two, nothing more.
+**False positives:** none. The refutation controls R1 (another user reads a video: crAPI says "Video not found"), R2 (another user renames it: refused; the owner puts the name back in cleanup) and R3 (another user reads a dashboard: crAPI returns only the caller's own record, so the owner's email is absent) are refuted. That's 3 controls, not a fixed twin: it says vf didn't invent these three, nothing more.
 
 ### Discovery: no hand-written tests
 

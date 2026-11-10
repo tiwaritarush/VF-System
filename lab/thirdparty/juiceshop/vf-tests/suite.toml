@@ -22,7 +22,11 @@ subtests = ["sub-id-source-product-reviews.vft.toml"]
 scenario = "J4"
 test = "j4-admin-registration.vft.toml"
 
-# Refutation control: Juice Shop enforces this, so vf must refute it.
+# Refutation controls: Juice Shop enforces these, so vf must refute them.
 [[case]]
 scenario = "R1"
 test = "r1-address-read-refused.vft.toml"
+
+[[case]]
+scenario = "R2"
+test = "r2-card-read-refused.vft.toml"

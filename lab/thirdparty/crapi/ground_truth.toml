@@ -59,3 +59,10 @@ kind = "third_party"
 title = "Control: PUT /identity/api/v2/user/videos/{id} refuses other users"
 intended = false
 vulnerable = { outcome = "refuted" }
+
+[[scenario]]
+id = "R3"
+kind = "third_party"
+title = "Control: GET /identity/api/v2/user/dashboard returns only the caller's own record"
+intended = false
+vulnerable = { outcome = "refuted" }
